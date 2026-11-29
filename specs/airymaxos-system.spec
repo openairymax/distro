@@ -117,7 +117,7 @@
 # spec-lint: source-bundle ../../cognition
 
 %global airy_version 0.0.5
-%global airy_release 3
+%global airy_release 4
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 %{!?_presetdir:%global _presetdir /usr/lib/systemd/system-preset}
 %{!?_tmpfilesdir:%global _tmpfilesdir /usr/lib/tmpfiles.d}
@@ -1152,6 +1152,13 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-4
+- 三个守护共用 /run/airy 且保留运行目录，崩溃后残留的套接字会让重启时 bind
+  得到 EADDRINUSE，再被启动限流打成 failed。启动前先分辨残留与在服务：
+  connect 被拒说明上次留下的死套接字，删掉后重绑；连得上说明另一个实例在
+  服务，启动失败而不抢占；非套接字文件不删。回收逻辑收进共用 crate run-sock，
+  三个守护各自单行调用，单元注释同步订正为与 Preserve=yes 相符的表述。本包
+  的单元注释随包重打，release 递增
 * Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-3
 - 交付特权执行面前端 airy-tui-exec 的守护入口与启动单元：单元以 root 常驻、
   Group=amuser 运行，在 /run/airy/exec.sock 监听，套接字 0660。客户端帧只有

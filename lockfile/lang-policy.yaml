@@ -74,6 +74,14 @@ components:
     status: present
     since: 0.0.5
     note: 特权执行面前端；root 常驻守护，帧内无实参通道
+  - id: run-sock
+    layer: L4
+    language: rust
+    path: system/tui/crates/run-sock
+    workspace: system/tui
+    status: present
+    since: 0.0.5
+    note: 运行目录套接字的绑定与残留回收；三个守护共用
   - id: desktop-dock
     layer: L3
     language: rust
