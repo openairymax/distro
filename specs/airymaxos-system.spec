@@ -363,6 +363,9 @@ cmake --build cognition-flow-build -j "$(nproc 2>/dev/null || printf '1')" \
 cd tui
 CARGO_HOME="$PWD/.cargo-home" CARGO_NET_OFFLINE=true \
     cargo build --release --locked --offline
+# 词表是构建期资产：编译成 AIRYIME1 随包分发，运行期不再需要生成器。
+# 输入固定为仓库内 data/words.tsv，输出落 target/，与二进制同一清理边界。
+target/release/dict-build crates/boot-ime/data/words.tsv target/base.dict
 
 %install
 install -d -m 0755 %{buildroot}%{_unitdir}
@@ -449,6 +452,10 @@ for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode; do
     install -m 0755 "tui/target/release/${tui_bin}" \
         "%{buildroot}%{_bindir}/${tui_bin}"
 done
+# 基础词典是 boot-ime 的唯一数据源；缺包时守护仍启动并回 ime=no-dict。
+install -d -m 0755 %{buildroot}%{_datadir}/airymaxos/ime
+install -m 0644 tui/target/base.dict \
+    %{buildroot}%{_datadir}/airymaxos/ime/base.dict
 install -d -m 0755 %{buildroot}%{_datadir}/airymaxos/system/tui/themes
 install -m 0644 tui/themes/*.toml \
     %{buildroot}%{_datadir}/airymaxos/system/tui/themes/
@@ -728,6 +735,21 @@ grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
     %{buildroot}%{_unitdir}/boot-ime.service
 grep -qxF 'WantedBy=sysinit.target' \
     %{buildroot}%{_unitdir}/boot-ime.service
+# 词典四项缺一不可：magic、version、词条数与 crc32。只断言「文件存在」会让
+# 写了一半或版本漂移的坏词典随包出厂，运行期只剩 ime=no-dict 而无人发现。
+test -f tui/target/base.dict
+test "$(head -c 8 tui/target/base.dict)" = "AIRYIME1"
+test "$(od -An -tu2 -j8 -N2 tui/target/base.dict | tr -d ' ')" = "1"
+python3 - <<'PY'
+import struct
+import zlib
+with open("tui/target/base.dict", "rb") as fh:
+    blob = fh.read()
+count, pool_n, crc = struct.unpack_from("<III", blob, 12)
+assert count > 60000, count
+assert 24 + 12 * count + pool_n <= len(blob), "pool"
+assert zlib.crc32(blob[24:]) & 0xFFFFFFFF == crc, "crc32"
+PY
 test -f %{buildroot}%{_unitdir}/lightdm.service.d/10-airymax-session-choice.conf
 grep -qxF 'ExecCondition=/usr/lib/airymaxos/desktop/airy-session-cond.sh gui lightdm.service' \
     %{buildroot}%{_unitdir}/lightdm.service.d/10-airymax-session-choice.conf
@@ -1050,6 +1072,8 @@ fi
 %dir %{_datadir}/airymaxos/system/tui
 %dir %{_datadir}/airymaxos/system/tui/themes
 %{_datadir}/airymaxos/system/tui/themes/*.toml
+%dir %{_datadir}/airymaxos/ime
+%{_datadir}/airymaxos/ime/base.dict
 %dir %{_datadir}/airymax
 %dir %{_datadir}/airymax/landlock
 %{_datadir}/airymax/landlock/agent.conf
