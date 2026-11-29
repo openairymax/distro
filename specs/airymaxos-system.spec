@@ -50,10 +50,12 @@
 #      各自按同一份判据决定是否启动（U-09）。boot-tui 没有 [Install]，只由
 #      选择器显式 start，故不进启用清单；调用方与实现同包，升级时不会出现
 #      「单元已换、判据还是旧的」。
-#  19. 部署四个 TUI 二进制（boot-ime、boot-tui、airy-session-pick、
-#      airy-session-mode）与 TUI 主题：单元 ExecStart 指向的路径必须由
-#      本包自己交付。boot-ime 是引导期输入法守护，在 sysinit.target 拉起
-#      并在 /run/airy 下建套接字；boot-tui 只做客户端。0.0.5 的一处真实
+#  19. 部署五个 TUI 二进制（boot-ime、boot-tui、airy-session-pick、
+#      airy-session-mode、asr-gateway）与 TUI 主题：单元 ExecStart 指向的
+#      路径必须由本包自己交付。boot-ime 是引导期输入法守护，在 sysinit.target
+#      拉起并在 /run/airy 下建套接字；boot-tui 只做客户端；asr-gateway 是
+#      语音识别网关，与 boot-ime 同批、同目录建套接字，模型缺失时报
+#      asr=unavailable 而不是让客户端撞上连接被拒绝。0.0.5 的一处真实
 #      事故正是单元先于二进制进入镜像——session-choice 在 4 秒内以
 #      203/EXEC 失败，开机降级为 degraded，而打包清单与单元分属两处，
 #      谁都没报错。二进制按架构编译，放进 noarch 的发行包会把 ELF 标错
@@ -114,7 +116,7 @@
 # spec-lint: source-bundle ../../cognition
 
 %global airy_version 0.0.5
-%global airy_release 1
+%global airy_release 2
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 %{!?_presetdir:%global _presetdir /usr/lib/systemd/system-preset}
 %{!?_tmpfilesdir:%global _tmpfilesdir /usr/lib/tmpfiles.d}
@@ -237,12 +239,14 @@ Source107:      security-%{version}.tar.gz
 Source108:      cloudnative-%{version}.tar.gz
 Source109:      cognition-%{version}.tar.gz
 Source110:      boot-ime.service
+Source111:      asr-gateway.service
 
 BuildRequires:  cargo
 BuildRequires:  cmake
 BuildRequires:  gcc
 BuildRequires:  python3-devel
 BuildRequires:  rust
+Requires:       alsa-utils
 Requires:       bash
 Requires:       binutils
 Requires:       dnf
@@ -376,7 +380,7 @@ install -m 0644 %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} \
     %{SOURCE30} %{SOURCE31} %{SOURCE32} %{SOURCE35} %{SOURCE51} %{SOURCE52} \
     %{SOURCE37} %{SOURCE38} %{SOURCE42} %{SOURCE43} %{SOURCE45} \
     %{SOURCE55} %{SOURCE60} %{SOURCE61} %{SOURCE63} %{SOURCE74} %{SOURCE75} \
-    %{SOURCE80} %{SOURCE110} %{SOURCE95} %{SOURCE96} %{SOURCE97} \
+    %{SOURCE80} %{SOURCE110} %{SOURCE111} %{SOURCE95} %{SOURCE96} %{SOURCE97} \
     %{buildroot}%{_unitdir}/
 install -m 0644 %{SOURCE0} %{SOURCE15} %{buildroot}%{_unitdir}/
 install -d -m 0755 %{buildroot}%{_unitdir}/user.slice.d
@@ -448,10 +452,13 @@ install -m 0644 security/landlock/policies/agent.conf \
 install -m 0755 airy-rt-lat %{buildroot}%{_bindir}/airy-rt-lat
 # 四条路径由单元 ExecStart 直接给出，缺一条就是开机降级；安装时不改名、
 # 不建软链，保持与单元文本逐字一致。
-for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode; do
+for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway; do
     install -m 0755 "tui/target/release/${tui_bin}" \
         "%{buildroot}%{_bindir}/${tui_bin}"
 done
+# 模型目录随包交付空目录；模型资产由可选的 airy-asr-model 包落到这里。
+# 缺失时网关照常监听并报 asr=unavailable，故目录存在但不预置任何文件。
+install -d -m 0755 %{buildroot}%{_datadir}/airymaxos/asr
 # 基础词典是 boot-ime 的唯一数据源；缺包时守护仍启动并回 ime=no-dict。
 install -d -m 0755 %{buildroot}%{_datadir}/airymaxos/ime
 install -m 0644 tui/target/base.dict \
@@ -735,6 +742,23 @@ grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
     %{buildroot}%{_unitdir}/boot-ime.service
 grep -qxF 'WantedBy=sysinit.target' \
     %{buildroot}%{_unitdir}/boot-ime.service
+# 语音识别网关：与输入法守护同批，同样在 /run/airy 建套接字并早于选择器。
+# 单元只放行 AF_UNIX 且不得 PrivateDevices——采集走 /dev/snd，隐藏设备会让
+# arecord 打不开而门禁却仍报 ready，故障只在首次识别时冒出来。组 audio 是
+# 设备访问的硬依赖：amuser 的附加组只有 wheel 与 nopasswdlogin。
+test -f %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'ExecStart=/usr/bin/asr-gateway' \
+    %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'RuntimeDirectory=airy' \
+    %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
+    %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'SupplementaryGroups=audio' \
+    %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'WantedBy=sysinit.target' \
+    %{buildroot}%{_unitdir}/asr-gateway.service
+! grep -q '^PrivateDevices=' %{buildroot}%{_unitdir}/asr-gateway.service
+test -d %{buildroot}%{_datadir}/airymaxos/asr
 # 词典四项缺一不可：magic、version、词条数与 crc32。只断言「文件存在」会让
 # 写了一半或版本漂移的坏词典随包出厂，运行期只剩 ime=no-dict 而无人发现。
 test -f tui/target/base.dict
@@ -929,13 +953,13 @@ for unit in airy-rt-bandwidth.service airy-rt-memcap.service \
     airy-rt-coexist.service airy-rt-coexist.timer airy-disk-mount.service \
     airy-disk-health.timer airymax-update-check.timer \
     airy-boot-mount.service airy-boot-watch.timer \
-    airymax-net-doctor.service; do
+    airymax-net-doctor.service boot-ime.service asr-gateway.service; do
     grep -qxF "${unit}" %{buildroot}/usr/lib/airymaxos/boot-set || exit 1
 done
 # 单元引用的四条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
 # 203/EXEC 失败，正是因为打包清单只核对了单元文本、没有核对二进制。
 # 断言四件事：存在、可执行、是 ELF、不是软链（软链会让架构归属失真）。
-for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode; do
+for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway; do
     tui_path="%{buildroot}%{_bindir}/${tui_bin}"
     test -x "${tui_path}"
     test ! -L "${tui_path}"
@@ -1065,6 +1089,7 @@ fi
 /usr/lib/udev/rules.d/60-airymax.rules
 %{_bindir}/boot-ime
 %{_bindir}/boot-tui
+%{_bindir}/asr-gateway
 %{_bindir}/airy-session-pick
 %{_bindir}/airy-session-mode
 %dir %{_datadir}/airymaxos
@@ -1074,6 +1099,7 @@ fi
 %{_datadir}/airymaxos/system/tui/themes/*.toml
 %dir %{_datadir}/airymaxos/ime
 %{_datadir}/airymaxos/ime/base.dict
+%dir %{_datadir}/airymaxos/asr
 %dir %{_datadir}/airymax
 %dir %{_datadir}/airymax/landlock
 %{_datadir}/airymax/landlock/agent.conf
@@ -1104,6 +1130,15 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-2
+- 交付语音识别网关 asr-gateway 的守护入口与启动单元：网关在 /run/airy/asr.sock
+  监听，启动时一次判定模型、设备租约与模板库，三者任一不成立仍照常应答，
+  只是门禁降为 asr=unavailable 或 asr=busy。无模型时客户端收到显式失败，
+  而不是撞上「连接被拒绝」。采集经 arecord 落 WAV，识别按模型内模板取最近邻，
+  结果连同音频摘要与时长回给客户端进入可编辑缓冲区。模型目录
+  /usr/share/airymaxos/asr 随包交付空目录，资产由可选包供应。单元补齐
+  SupplementaryGroups=audio 与 /dev/snd 访问，只放行 AF_UNIX；打包侧补
+  unit 静态断言、ELF 落点与 boot-set 登记
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1
 - 版本基线抬到 0.0.5，与发行包 0.0.5-1 同源；发行号在新基线上从 1 重新计，
   本包只随身份号调整
