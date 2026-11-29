@@ -25,6 +25,12 @@
 lightdm.service
 airymax-desktop-ready.service
 
+# 引导期输入法守护：选择器一旦把 tty1 交给 boot-tui，/run/airy/ime.sock 就
+# 必须已经可连。不启用时症状是首帧中文输入静默退化成 ASCII——不报错、不进
+# degraded，从任何服务状态都看不出来。它排在会话选择之前，由单元自身的
+# Before= 保证。
+boot-ime.service
+
 # 引导期会话选择：tty1 上的 120 秒窗口。不启用时症状是「TUI 永远进不去」——
 # desired 不写，两个 ExecCondition 都放行，机器安静地进桌面，而选择器本身
 # 没有任何驻留状态可供观察。boot-tui.service 不在此列：它由选择器在 tui

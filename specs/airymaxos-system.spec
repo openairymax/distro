@@ -50,12 +50,14 @@
 #      各自按同一份判据决定是否启动（U-09）。boot-tui 没有 [Install]，只由
 #      选择器显式 start，故不进启用清单；调用方与实现同包，升级时不会出现
 #      「单元已换、判据还是旧的」。
-#  19. 部署三个会话入口二进制（boot-tui、airy-session-pick、
-#      airy-session-mode）与 TUI 主题：单元 ExecStart 指向的三条路径必须由
-#      本包自己交付。0.0.5 的一处真实事故正是单元先于二进制进入镜像——
-#      session-choice 在 4 秒内以 203/EXEC 失败，开机降级为 degraded，
-#      而打包清单与单元分属两处，谁都没报错。二进制按架构编译，放进
-#      noarch 的发行包会把 ELF 标错架构，因此落在本包。
+#  19. 部署四个 TUI 二进制（boot-ime、boot-tui、airy-session-pick、
+#      airy-session-mode）与 TUI 主题：单元 ExecStart 指向的路径必须由
+#      本包自己交付。boot-ime 是引导期输入法守护，在 sysinit.target 拉起
+#      并在 /run/airy 下建套接字；boot-tui 只做客户端。0.0.5 的一处真实
+#      事故正是单元先于二进制进入镜像——session-choice 在 4 秒内以
+#      203/EXEC 失败，开机降级为 degraded，而打包清单与单元分属两处，
+#      谁都没报错。二进制按架构编译，放进 noarch 的发行包会把 ELF 标错
+#      架构，因此落在本包。
 #
 # 单元启用（systemctl enable）只有一条实现：读 /usr/lib/airymaxos/boot-set。
 # 装机由 kickstart 按清单下启用位（镜像内无法启用未来会在目标机跑的单元），
@@ -72,7 +74,8 @@
 # 构建约束：单元、脚本与入口脚本为仓库内裸露文件名，由构建流水线 staging
 # 到 _sourcedir 后 rpmbuild；三个 Python 包以整目录归档交付，归档由驱动按
 # `<目录名>-<Version>.tar.gz` 现场生成。TUI 源码同样整目录归档，配方内的
-# 唯一生成物是三个会话入口二进制；离线编译依赖归档内 vendor/，不访问网络。
+# 唯一生成物是四个 TUI 二进制（输入法守护与会话入口）；离线编译依赖归档
+# 内 vendor/，不访问网络。
 #
 # 同批构建的配方共用一个 _sourcedir，故每个文件都按 SOURCE 编号逐个落盘，
 # 不用通配符：airymaxos-release 也往同一目录暂存 .sh 与 .service，通配会
@@ -233,6 +236,7 @@ Source106:      devstation-%{version}.tar.gz
 Source107:      security-%{version}.tar.gz
 Source108:      cloudnative-%{version}.tar.gz
 Source109:      cognition-%{version}.tar.gz
+Source110:      boot-ime.service
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -369,7 +373,7 @@ install -m 0644 %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} \
     %{SOURCE30} %{SOURCE31} %{SOURCE32} %{SOURCE35} %{SOURCE51} %{SOURCE52} \
     %{SOURCE37} %{SOURCE38} %{SOURCE42} %{SOURCE43} %{SOURCE45} \
     %{SOURCE55} %{SOURCE60} %{SOURCE61} %{SOURCE63} %{SOURCE74} %{SOURCE75} \
-    %{SOURCE80} %{SOURCE95} %{SOURCE96} %{SOURCE97} \
+    %{SOURCE80} %{SOURCE110} %{SOURCE95} %{SOURCE96} %{SOURCE97} \
     %{buildroot}%{_unitdir}/
 install -m 0644 %{SOURCE0} %{SOURCE15} %{buildroot}%{_unitdir}/
 install -d -m 0755 %{buildroot}%{_unitdir}/user.slice.d
@@ -439,9 +443,9 @@ install -d -m 0755 %{buildroot}%{_datadir}/airymax/landlock
 install -m 0644 security/landlock/policies/agent.conf \
     %{buildroot}%{_datadir}/airymax/landlock/agent.conf
 install -m 0755 airy-rt-lat %{buildroot}%{_bindir}/airy-rt-lat
-# 三条路径由单元 ExecStart 直接给出，缺一条就是开机降级；安装时不改名、
+# 四条路径由单元 ExecStart 直接给出，缺一条就是开机降级；安装时不改名、
 # 不建软链，保持与单元文本逐字一致。
-for tui_bin in boot-tui airy-session-pick airy-session-mode; do
+for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode; do
     install -m 0755 "tui/target/release/${tui_bin}" \
         "%{buildroot}%{_bindir}/${tui_bin}"
 done
@@ -711,6 +715,19 @@ grep -qxF 'ExecStart=/usr/bin/boot-tui' \
 grep -qxF 'ExecStartPost=-+/usr/lib/airymaxos/desktop/airy-session-state tui' \
     %{buildroot}%{_unitdir}/boot-tui.service
 ! grep -q '^\[Install\]' %{buildroot}%{_unitdir}/boot-tui.service
+# 输入法守护：套接字目录必须由 systemd 建在 /run/airy，且必须早于选择器与
+# 会话入口——顺序写反的表现是首帧中文输入撞上「socket 还没建好」，从单元
+# 状态上看不出来。词典缺失时守护继续服务（ime=no-dict），故 Restart 只覆盖
+# 进程失败，不把这条降级路径变成反复重启。
+test -f %{buildroot}%{_unitdir}/boot-ime.service
+grep -qxF 'ExecStart=/usr/bin/boot-ime' \
+    %{buildroot}%{_unitdir}/boot-ime.service
+grep -qxF 'RuntimeDirectory=airy' \
+    %{buildroot}%{_unitdir}/boot-ime.service
+grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
+    %{buildroot}%{_unitdir}/boot-ime.service
+grep -qxF 'WantedBy=sysinit.target' \
+    %{buildroot}%{_unitdir}/boot-ime.service
 test -f %{buildroot}%{_unitdir}/lightdm.service.d/10-airymax-session-choice.conf
 grep -qxF 'ExecCondition=/usr/lib/airymaxos/desktop/airy-session-cond.sh gui lightdm.service' \
     %{buildroot}%{_unitdir}/lightdm.service.d/10-airymax-session-choice.conf
@@ -893,10 +910,10 @@ for unit in airy-rt-bandwidth.service airy-rt-memcap.service \
     airymax-net-doctor.service; do
     grep -qxF "${unit}" %{buildroot}/usr/lib/airymaxos/boot-set || exit 1
 done
-# 单元引用的三条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
+# 单元引用的四条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
 # 203/EXEC 失败，正是因为打包清单只核对了单元文本、没有核对二进制。
 # 断言四件事：存在、可执行、是 ELF、不是软链（软链会让架构归属失真）。
-for tui_bin in boot-tui airy-session-pick airy-session-mode; do
+for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode; do
     tui_path="%{buildroot}%{_bindir}/${tui_bin}"
     test -x "${tui_path}"
     test ! -L "${tui_path}"
@@ -1024,6 +1041,7 @@ fi
 %attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/devstation.conf
 %attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/macro-superv.conf
 /usr/lib/udev/rules.d/60-airymax.rules
+%{_bindir}/boot-ime
 %{_bindir}/boot-tui
 %{_bindir}/airy-session-pick
 %{_bindir}/airy-session-mode
@@ -1065,6 +1083,10 @@ fi
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1
 - 版本基线抬到 0.0.5，与发行包 0.0.5-1 同源；发行号在新基线上从 1 重新计，
   本包只随身份号调整
+- 交付引导期输入法守护 boot-ime 与应答帧：单元在 sysinit.target 拉起，
+  RuntimeDirectory=airy 建 /run/airy，早于会话选择与会话入口。守护每条连接
+  一个会话，未知帧与超长帧只关该连接；词典缺失时记 ime=no-dict 并用空词典
+  继续服务。请求帧不变，新增守护→客户端应答帧使候选可被取回
 * Tue Nov 17 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-60
 - 推理引擎的随行库改由调用方前置到加载路径。285H 以 build 25 重装后，
   airy-model selftest 的冒烟项以退出码 127 失败：引擎二进制以构建机的
