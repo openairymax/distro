@@ -36,6 +36,12 @@ boot-ime.service
 # 模型资产是可选包，网关在无模型时照常监听并降级，故本项与资产包无关。
 asr-gateway.service
 
+# 特权执行面前端：与两个套接字守护同批在 sysinit.target 拉起。不启用时症状是
+# TUI 里所有需要特权的动作静默不可用——/run/airy/exec.sock 不存在，客户端只能
+# 报连接失败，连「缺批准文件」这类可归因的拒绝都拿不到。它不决定策略，只把
+# 已注册动作交给固定 argv 执行；审批与拒绝都在守护内完成。
+airy-tui-exec.service
+
 # 引导期会话选择：tty1 上的 120 秒窗口。不启用时症状是「TUI 永远进不去」——
 # desired 不写，两个 ExecCondition 都放行，机器安静地进桌面，而选择器本身
 # 没有任何驻留状态可供观察。boot-tui.service 不在此列：它由选择器在 tui

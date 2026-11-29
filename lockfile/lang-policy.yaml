@@ -9,7 +9,7 @@
 # 必须出现在 legacy 或 exceptions 中，并带复查版本，否则判负。
 # ===========================================================================
 schema: 1
-updated: 2026-11-18
+updated: 2026-11-29
 owner: platform
 
 policy:
@@ -66,6 +66,14 @@ components:
     status: present
     since: 0.0.5
     note: 接入预检与路由；不决定策略
+  - id: airy-tui-exec
+    layer: L4
+    language: rust
+    path: system/tui/crates/airy-tui-exec
+    workspace: system/tui
+    status: present
+    since: 0.0.5
+    note: 特权执行面前端；root 常驻守护，帧内无实参通道
   - id: desktop-dock
     layer: L3
     language: rust

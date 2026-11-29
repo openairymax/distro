@@ -50,16 +50,17 @@
 #      各自按同一份判据决定是否启动（U-09）。boot-tui 没有 [Install]，只由
 #      选择器显式 start，故不进启用清单；调用方与实现同包，升级时不会出现
 #      「单元已换、判据还是旧的」。
-#  19. 部署五个 TUI 二进制（boot-ime、boot-tui、airy-session-pick、
-#      airy-session-mode、asr-gateway）与 TUI 主题：单元 ExecStart 指向的
-#      路径必须由本包自己交付。boot-ime 是引导期输入法守护，在 sysinit.target
-#      拉起并在 /run/airy 下建套接字；boot-tui 只做客户端；asr-gateway 是
-#      语音识别网关，与 boot-ime 同批、同目录建套接字，模型缺失时报
-#      asr=unavailable 而不是让客户端撞上连接被拒绝。0.0.5 的一处真实
-#      事故正是单元先于二进制进入镜像——session-choice 在 4 秒内以
-#      203/EXEC 失败，开机降级为 degraded，而打包清单与单元分属两处，
-#      谁都没报错。二进制按架构编译，放进 noarch 的发行包会把 ELF 标错
-#      架构，因此落在本包。
+#  19. 部署六个 TUI 二进制（boot-ime、boot-tui、airy-session-pick、
+#      airy-session-mode、asr-gateway、airy-tui-exec）与 TUI 主题：单元
+#      ExecStart 指向的路径必须由本包自己交付。boot-ime 是引导期输入法守护，
+#      在 sysinit.target 拉起并在 /run/airy 下建套接字；boot-tui 只做客户端；
+#      asr-gateway 是语音识别网关，与 boot-ime 同批、同目录建套接字，模型缺失
+#      时报 asr=unavailable 而不是让客户端撞上连接被拒绝；airy-tui-exec 是
+#      root 常驻的执行面前端，只收动作名与追踪号、实参由注册表给出，套接字
+#      0660 由 root:amuser 持有。0.0.5 的一处真实事故正是单元先于二进制进入
+#      镜像——session-choice 在 4 秒内以 203/EXEC 失败，开机降级为 degraded，
+#      而打包清单与单元分属两处，谁都没报错。二进制按架构编译，放进 noarch
+#      的发行包会把 ELF 标错架构，因此落在本包。
 #
 # 单元启用（systemctl enable）只有一条实现：读 /usr/lib/airymaxos/boot-set。
 # 装机由 kickstart 按清单下启用位（镜像内无法启用未来会在目标机跑的单元），
@@ -116,7 +117,7 @@
 # spec-lint: source-bundle ../../cognition
 
 %global airy_version 0.0.5
-%global airy_release 2
+%global airy_release 3
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 %{!?_presetdir:%global _presetdir /usr/lib/systemd/system-preset}
 %{!?_tmpfilesdir:%global _tmpfilesdir /usr/lib/tmpfiles.d}
@@ -240,6 +241,7 @@ Source108:      cloudnative-%{version}.tar.gz
 Source109:      cognition-%{version}.tar.gz
 Source110:      boot-ime.service
 Source111:      asr-gateway.service
+Source112:      airy-tui-exec.service
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -380,7 +382,8 @@ install -m 0644 %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} \
     %{SOURCE30} %{SOURCE31} %{SOURCE32} %{SOURCE35} %{SOURCE51} %{SOURCE52} \
     %{SOURCE37} %{SOURCE38} %{SOURCE42} %{SOURCE43} %{SOURCE45} \
     %{SOURCE55} %{SOURCE60} %{SOURCE61} %{SOURCE63} %{SOURCE74} %{SOURCE75} \
-    %{SOURCE80} %{SOURCE110} %{SOURCE111} %{SOURCE95} %{SOURCE96} %{SOURCE97} \
+    %{SOURCE80} %{SOURCE110} %{SOURCE111} %{SOURCE112} %{SOURCE95} %{SOURCE96} \
+    %{SOURCE97} \
     %{buildroot}%{_unitdir}/
 install -m 0644 %{SOURCE0} %{SOURCE15} %{buildroot}%{_unitdir}/
 install -d -m 0755 %{buildroot}%{_unitdir}/user.slice.d
@@ -450,9 +453,9 @@ install -d -m 0755 %{buildroot}%{_datadir}/airymax/landlock
 install -m 0644 security/landlock/policies/agent.conf \
     %{buildroot}%{_datadir}/airymax/landlock/agent.conf
 install -m 0755 airy-rt-lat %{buildroot}%{_bindir}/airy-rt-lat
-# 四条路径由单元 ExecStart 直接给出，缺一条就是开机降级；安装时不改名、
+# 六条路径由单元 ExecStart 直接给出，缺一条就是开机降级；安装时不改名、
 # 不建软链，保持与单元文本逐字一致。
-for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway; do
+for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway airy-tui-exec; do
     install -m 0755 "tui/target/release/${tui_bin}" \
         "%{buildroot}%{_bindir}/${tui_bin}"
 done
@@ -759,6 +762,23 @@ grep -qxF 'WantedBy=sysinit.target' \
     %{buildroot}%{_unitdir}/asr-gateway.service
 ! grep -q '^PrivateDevices=' %{buildroot}%{_unitdir}/asr-gateway.service
 test -d %{buildroot}%{_datadir}/airymaxos/asr
+# 特权执行面：root 常驻守护，帧内没有实参通道；ProtectSystem=full 而非
+# strict——被调前端要写 /var，strict 会让它们直接失败；不设 PrivateDevices
+# 是只读探测要枚举设备。两条都是有意选择，用负向断言钉住，防止下一次
+# 「加固」把它们改坏。
+test -f %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'ExecStart=/usr/bin/airy-tui-exec' \
+    %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'User=root' %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'Group=amuser' %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'RuntimeDirectory=airy' \
+    %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
+    %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'ProtectSystem=full' %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'WantedBy=sysinit.target' \
+    %{buildroot}%{_unitdir}/airy-tui-exec.service
+! grep -q '^PrivateDevices=' %{buildroot}%{_unitdir}/airy-tui-exec.service
 # 词典四项缺一不可：magic、version、词条数与 crc32。只断言「文件存在」会让
 # 写了一半或版本漂移的坏词典随包出厂，运行期只剩 ime=no-dict 而无人发现。
 test -f tui/target/base.dict
@@ -953,13 +973,14 @@ for unit in airy-rt-bandwidth.service airy-rt-memcap.service \
     airy-rt-coexist.service airy-rt-coexist.timer airy-disk-mount.service \
     airy-disk-health.timer airymax-update-check.timer \
     airy-boot-mount.service airy-boot-watch.timer \
-    airymax-net-doctor.service boot-ime.service asr-gateway.service; do
+    airymax-net-doctor.service boot-ime.service asr-gateway.service \
+    airy-tui-exec.service; do
     grep -qxF "${unit}" %{buildroot}/usr/lib/airymaxos/boot-set || exit 1
 done
-# 单元引用的四条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
+# 单元引用的六条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
 # 203/EXEC 失败，正是因为打包清单只核对了单元文本、没有核对二进制。
 # 断言四件事：存在、可执行、是 ELF、不是软链（软链会让架构归属失真）。
-for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway; do
+for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway airy-tui-exec; do
     tui_path="%{buildroot}%{_bindir}/${tui_bin}"
     test -x "${tui_path}"
     test ! -L "${tui_path}"
@@ -1090,6 +1111,7 @@ fi
 %{_bindir}/boot-ime
 %{_bindir}/boot-tui
 %{_bindir}/asr-gateway
+%{_bindir}/airy-tui-exec
 %{_bindir}/airy-session-pick
 %{_bindir}/airy-session-mode
 %dir %{_datadir}/airymaxos
@@ -1130,6 +1152,13 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-3
+- 交付特权执行面前端 airy-tui-exec 的守护入口与启动单元：单元以 root 常驻、
+  Group=amuser 运行，在 /run/airy/exec.sock 监听，套接字 0660。客户端帧只有
+  动作名与追踪号，实参由只读动作表给出，结构上没有 shell 拼接面；未知动作与
+  协议级拒绝都不回显请求原文，审计主体取内核 SO_PEERCRED。单元以
+  ProtectSystem=full 保留 /var 写入，不设 PrivateDevices；打包侧补 unit 静态
+  断言、ELF 落点、boot-set 登记与 preset 的显式 disable，审批目录随包交付
 * Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-2
 - 交付语音识别网关 asr-gateway 的守护入口与启动单元：网关在 /run/airy/asr.sock
   监听，启动时一次判定模型、设备租约与模板库，三者任一不成立仍照常应答，

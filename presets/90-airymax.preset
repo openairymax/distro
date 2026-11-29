@@ -52,7 +52,8 @@
 # [Install] 段，只由选择器显式 start，故不在本清单。boot-ime.service 同理
 # 只在引导期提供输入法套接字，服务器档位没有 TUI 会话，不跑即无影响；桌面
 # 档位由安装器清单 boot-set 显式启用。asr-gateway.service 与 boot-ime.service
-# 同批，理由相同。
+# 同批，理由相同。airy-tui-exec.service 同样只在桌面档位有意义：它把已注册
+# 动作交给固定 argv 执行，服务器档位没有 TUI 会话，不跑即无影响。
 # ===========================================================================
 
 disable agentrt.target
@@ -60,6 +61,7 @@ disable agentrt-dsl.target
 disable airy-session-choice.service
 disable boot-ime.service
 disable asr-gateway.service
+disable airy-tui-exec.service
 disable agentrt-*.service
 disable airymax-update-check.timer
 disable airy-llm.service
