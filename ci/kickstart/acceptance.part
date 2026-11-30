@@ -29,6 +29,21 @@ install -m 0755 /run/install/repo/fixtures/airymax-smoke-report.sh \
     "${root}/usr/lib/airymaxos/ci/airymax-smoke-report.sh"
 install -m 0644 /run/install/repo/fixtures/airymax-smoke-report.service \
     "${root}/usr/lib/systemd/system/airymax-smoke-report.service"
+#    TUI 实机取证沿用同一条串口通道，但入口独立于冒烟 TAP：取证失败不应
+#    把冒烟判红。驱动与唯一采集器随镜像下发，不在装机段重写一份落盘逻辑；
+#    采集器按自身路径读 ../lib/log.sh，因此 log.sh 必须同目录层级安装。
+install -d -m 0755 "${root}/usr/lib/airymaxos/ci/tools"
+install -d -m 0755 "${root}/usr/lib/airymaxos/ci/lib"
+install -m 0755 /run/install/repo/run-field.sh \
+    "${root}/usr/lib/airymaxos/ci/run-field.sh"
+install -m 0755 /run/install/repo/tui_field_collect.sh \
+    "${root}/usr/lib/airymaxos/ci/tools/tui_field_collect.sh"
+install -m 0644 /run/install/repo/log.sh \
+    "${root}/usr/lib/airymaxos/ci/lib/log.sh"
+install -m 0755 /run/install/repo/fixtures/airymax-field-report.sh \
+    "${root}/usr/lib/airymaxos/ci/airymax-field-report.sh"
+install -m 0644 /run/install/repo/fixtures/airymax-field-report.service \
+    "${root}/usr/lib/systemd/system/airymax-field-report.service"
 install -m 0755 /run/install/repo/fixtures/airymax-alive.sh \
     "${root}/usr/lib/airymaxos/ci/airymax-alive.sh"
 install -m 0644 /run/install/repo/fixtures/airymax-alive.service \
@@ -80,8 +95,10 @@ if ! grep -qx 'PasswordAuthentication no' "${sshd_dropin}" 2>/dev/null ||
     exit 1
 fi
 
-# 4) 冒烟结果目录：会话用户写入，root 报告单元读取。
+# 4) 冒烟结果目录：会话用户写入，root 报告单元读取。字段取证单独一层，
+#    驱动在会话用户下创建记录，root 转发单元只读 stream 与 done。
 install -d -o amuser -g amuser -m 0755 /var/log/airymax
+install -d -o amuser -g amuser -m 0755 /var/log/airymax/field
 
 # 5) 会话建立后自动启动冒烟。
 cat > /etc/xdg/autostart/airymax-smoke.desktop <<'EOF'
@@ -93,8 +110,20 @@ NoDisplay=true
 Terminal=false
 EOF
 
+# 5b) 取证驱动独立自启：不塞进冒烟 runner，取证失败不会改变 TAP 判定。
+cat > /etc/xdg/autostart/airymax-field.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=AirymaxOS acceptance TUI field
+Exec=/usr/lib/airymaxos/ci/run-field.sh
+NoDisplay=true
+Terminal=false
+EOF
+
 # 6) 报告单元把 TAP 判定转发到串口。
 systemctl --root=/ enable airymax-smoke-report.service
+# 6a) 字段记录先于冒烟结论落到串口；单元内部超时退出 0，不参与冒烟判负。
+systemctl --root=/ enable airymax-field-report.service
 
 # 6b) 存活心跳：会话没起来时，唯一能证明「PID1 还在跑、缺的是图形设备还是
 #     图形会话」的通道。报告单元挂在 graphical.target 之后，目标到不了就

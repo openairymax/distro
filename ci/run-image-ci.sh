@@ -347,6 +347,12 @@ accept_ks()
     # 取证」。两处声明（此处与 ks 片段的安装清单）由 AcceptFixtureTest 对账。
     ADDS+=("${DISTRO_ROOT}/ci/session-baseline.txt")
     ADDS+=("${DISTRO_ROOT}/ci/fixtures")
+    # 实机取证驱动、唯一采集器与采集器依赖的日志原语。采集器按自身路径读
+    # ../lib/log.sh，不复制第二份实现；验收片段把它们装到 ci/tools 与
+    # ci/lib 两个目录，层级与仓库内一致。
+    ADDS+=("${DISTRO_ROOT}/ci/run-field.sh")
+    ADDS+=("${DISTRO_ROOT}/../ci/tools/tui_field_collect.sh")
+    ADDS+=("${DISTRO_ROOT}/../ci/lib/log.sh")
 }
 
 tap_ok()
