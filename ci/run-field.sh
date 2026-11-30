@@ -50,7 +50,13 @@ main()
     command -v boot-tui >/dev/null 2>&1 ||
         die "缺少 boot-tui（包清单 distro/specs/airymaxos-system.spec:458）"
     [ -x "${COLLECT}" ] || die "缺少采集器: ${COLLECT}"
-    python3 - "${OUT}" "${COLLECT}" <<'PY'
+}
+
+# Python 程序写在顶层：它是另一种语言，不是 shell 分支。放进函数会让
+# while/if/except 关键字被当成 shell 判定点计入该函数的圈复杂度——度量只
+# 剥离引号内字面量，不解析 heredoc 正文。
+main "$@"
+python3 - "${OUT}" "${COLLECT}" <<'PY'
 import base64
 import fcntl
 import os
@@ -243,6 +249,3 @@ def main():
 
 main()
 PY
-}
-
-main "$@"
