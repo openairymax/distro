@@ -248,7 +248,10 @@ BuildRequires:  cmake
 BuildRequires:  gcc
 BuildRequires:  python3-devel
 BuildRequires:  rust
-Requires:       alsa-utils
+# alsa-utils 由镜像 %%packages 显式声明，不用包依赖表达：它的 %%pre 用
+# mkdir 建 /etc/alsa，而 anaconda 的事务排序不保证 coreutils 已落盘；一旦
+# 依赖边把这个包提到 coreutils 之前，PREIN 非零退出会直接终止装机。缺
+# arecord 时 asr-gateway 按 asr=unavailable 降级，不阻断启动。
 Requires:       bash
 Requires:       binutils
 Requires:       dnf

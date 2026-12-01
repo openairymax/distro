@@ -196,9 +196,11 @@ EOF
 # （run 44794328593 的 x86_64 UEFI 光盘腿）。
 #
 # 这里在 %pre 起一个观察者：每秒比对一次磁盘分区节点清单，变化即落一行带
-# 开机秒数的快照；同时把 storage.log 的增量逐行转发到串口。健康路径只在
-# 起手打一行 armed，随后静默，不改变安装时序；异常路径上节点消失与
-# storage.log 行的时间先后就是判定依据。
+# 开机秒数的快照；同时把 storage.log 与 packaging.log 的增量逐行转发到串口。
+# 后者的价值在 scriptlet：anaconda 只在串口打一行「Error in PREIN scriptlet
+# in rpm package ...」，真正的失败原因（哪条命令、退出码）只写安装环境的
+# packaging.log，随内存盘一起消失。健康路径只在起手打一行 armed，随后静默，
+# 不改变安装时序；异常路径上节点消失与日志行的时间先后就是判定依据。
 #
 # %pre 会被 anaconda 执行两遍（preScriptPass 与正式安装），锁文件让观察者
 # 只起一次；观察者随安装环境结束，另设三小时上限兜底。
@@ -226,9 +228,20 @@ air_upt()
     cut -d. -f1 /proc/uptime 2>/dev/null || printf '0'
 }
 
+# 转发一条日志的增量：air_feed <文件> <前缀> <已读字节数>，新游标落在
+# air_tell。两条日志共用同一段读指针逻辑，观察者里不再复制两份。
+air_feed()
+{
+    air_tell=$(wc -c <"$1" 2>/dev/null) || air_tell=0
+    if [ "${air_tell}" -gt "$3" ]; then
+        tail -c +$(( $3 + 1 )) "$1" 2>/dev/null | sed "s/^/$2 /"
+    fi
+}
+
 air_watch()
 {
     air_seen=0
+    air_rpm=0
     air_prev=''
     air_cap=$(( $(air_upt) + 10800 ))
     printf 'AIRYMAX-INST-WATCH armed ink=%s\n' "${air_ink}"
@@ -239,12 +252,12 @@ air_watch()
             air_prev=${air_cur}
         fi
         if [ -r /tmp/storage.log ]; then
-            air_size=$(wc -c </tmp/storage.log 2>/dev/null) || air_size=0
-            if [ "${air_size}" -gt "${air_seen}" ]; then
-                tail -c +$((air_seen + 1)) /tmp/storage.log 2>/dev/null |
-                    sed 's/^/AIRYMAX-INST-LOG /'
-                air_seen=${air_size}
-            fi
+            air_feed /tmp/storage.log AIRYMAX-INST-LOG "${air_seen}"
+            air_seen=${air_tell}
+        fi
+        if [ -r /tmp/packaging.log ]; then
+            air_feed /tmp/packaging.log AIRYMAX-RPM-LOG "${air_rpm}"
+            air_rpm=${air_tell}
         fi
         sleep 1
     done

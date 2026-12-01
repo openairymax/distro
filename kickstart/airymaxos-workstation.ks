@@ -233,6 +233,10 @@ airymaxos-kernel-devel
 # 系统编排单元与首启脚本（airymaxos-system）：随镜像落盘但不在此启用，
 # 启用边界见 %post 注释
 airymaxos-system
+# 语音采集：asr-gateway 经 arecord 落 WAV。显式选择而不由 airymaxos-system
+# 的依赖带入，理由见该配方 Requires 段：依赖边会改变事务排序，把
+# alsa-utils 提到 coreutils 之前时其 PREIN 失败会终止装机。
+alsa-utils
 # plymouth 与主题仍随镜像落盘：启动路径已经用 plymouth.enable=0 关掉它，
 # 但闭包里的其他包可能把它间接带回来；显式列出使「装着但不参与启动」成为
 # 配方自身可判定的性质，也让日后 KMS 覆盖到位时只需去掉一个内核参数。
