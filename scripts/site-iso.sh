@@ -27,14 +27,14 @@
 # ===========================================================================
 set -euo pipefail
 
-readonly E_EXIST=2
-readonly E_INVAL=5
-readonly E_IO=6
-readonly E_NOSUP=11
-
 DISTRO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly DISTRO_ROOT
 
+# shellcheck disable=SC2034  # 由 lib/cli.sh 在 source 时读取
+CLI_TAG="site-iso"
+
+# shellcheck source=lib/cli.sh
+. "${DISTRO_ROOT}/scripts/lib/cli.sh"
 # shellcheck source=lib/outdir.sh
 . "${DISTRO_ROOT}/scripts/lib/outdir.sh"
 # shellcheck source=lib/iso_post.sh
@@ -92,25 +92,6 @@ usage()
 EOF
 }
 
-die()
-{
-    local code="$1"
-    shift
-    printf 'site-iso: %s\n' "$*" >&2
-    exit "${code}"
-}
-
-need()
-{
-    command -v "$1" >/dev/null 2>&1 ||
-        die "${E_NOSUP}" "缺少镜像构建工具: $1"
-}
-
-optarg()
-{
-    [ "$2" -ge 2 ] || die "${E_INVAL}" "$1 缺少参数"
-}
-
 parse_args()
 {
     while [ $# -gt 0 ]; do
@@ -133,18 +114,6 @@ parse_args()
         *) die "${E_INVAL}" "未知参数: $1" ;;
         esac
     done
-}
-
-check_volid()
-{
-    case "$VOLID" in
-    ''|*[!A-Z0-9._-]*)
-        die "${E_INVAL}" "卷标只允许大写字母、数字与 ._-: ${VOLID}"
-        ;;
-    esac
-    if [ "${#VOLID}" -gt 32 ]; then
-        die "${E_INVAL}" "卷标超过 ISO 9660 上限 32 字节: ${VOLID}"
-    fi
 }
 
 check_files()
@@ -257,13 +226,6 @@ post_iso()
         die "${E_IO}" "站点介质后处理失败（日志 ${WORK}/logs）"
 }
 
-sum_of()
-{
-    local sum rest
-    read -r sum rest < <(sha256sum "$1") || return 1
-    printf '%s\n' "$sum"
-}
-
 write_meta()
 {
     local sha="$1" src_sum
@@ -316,7 +278,7 @@ main()
         VOLID="$(iso_volid "$SRC")" ||
             die "${E_INVAL}" "无法读取源镜像卷标，请显式指定 --volid"
     fi
-    check_volid
+    volid_check
     prep
     derive
     rebuild

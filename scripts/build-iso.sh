@@ -25,15 +25,14 @@
 # ===========================================================================
 set -euo pipefail
 
-readonly E_EXIST=2
-readonly E_INVAL=5
-readonly E_IO=6
-readonly E_NOSUP=11
-readonly E_PERM=12
-
 DISTRO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly DISTRO_ROOT
 
+# shellcheck disable=SC2034  # 由 lib/cli.sh 在 source 时读取
+CLI_TAG="build-iso"
+
+# shellcheck source=lib/cli.sh
+. "${DISTRO_ROOT}/scripts/lib/cli.sh"
 # shellcheck source=lib/outdir.sh
 . "${DISTRO_ROOT}/scripts/lib/outdir.sh"
 # shellcheck source=lib/iso_post.sh
@@ -105,25 +104,6 @@ mkksiso 需挂载源 ISO，实体机与 CI 均以 root 执行。
 EOF
 }
 
-die()
-{
-    local code="$1"
-    shift
-    printf 'build-iso: %s\n' "$*" >&2
-    exit "${code}"
-}
-
-need()
-{
-    command -v "$1" >/dev/null 2>&1 ||
-        die "${E_NOSUP}" "缺少镜像构建工具: $1"
-}
-
-optarg()
-{
-    [ "$2" -ge 2 ] || die "${E_INVAL}" "$1 缺少参数"
-}
-
 parse_args()
 {
     while [ $# -gt 0 ]; do
@@ -170,18 +150,6 @@ default_kargs()
         serial=ttyAMA0
     fi
     KARGS="console=tty0 console=${serial},115200 inst.lang=en_US.UTF-8"
-}
-
-check_volid()
-{
-    case "$VOLID" in
-    ''|*[!A-Z0-9._-]*)
-        die "${E_INVAL}" "卷标只允许大写字母、数字与 ._-: ${VOLID}"
-        ;;
-    esac
-    if [ "${#VOLID}" -gt 32 ]; then
-        die "${E_INVAL}" "卷标超过 ISO 9660 上限 32 字节: ${VOLID}"
-    fi
 }
 
 base_ver()
@@ -341,13 +309,6 @@ post_iso()
     fi
 }
 
-sum_of()
-{
-    local sum rest
-    read -r sum rest < <(sha256sum "$1") || return 1
-    printf '%s\n' "$sum"
-}
-
 write_sum()
 {
     printf '%s  %s\n' "$1" "$NAME" >"${DEST}.sha256"
@@ -387,7 +348,7 @@ main()
     parse_args "$@"
     OUT_ABS="$(out_guard build-iso "$OUT")"
     check_arch
-    check_volid
+    volid_check
     check_files
     check_product
     need mkksiso
