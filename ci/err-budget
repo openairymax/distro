@@ -33,7 +33,7 @@
 #       期崩溃重启产生的 coredump。该崩溃已消除。
 #   2   2026-11-06 验收镜像（run 42162907596），三条腿各自同一结果：0.0.4 之前
 #       的 foreign 计数，两条均为 pulseaudio「Daemon already running」。
-#   本次 2026-11-10 285H（83JK / LNVNB161216 / QLCN24WW）实测 133 条 err，
+#   本次 2026-11-10 实机（DMI 三项指纹 3ba63f38b87a）实测 133 条 err，
 #       归一化去重后 owned=2 platform=35 base=18 unknown=0：
 #         - owned 的 2 条为 airymax-smoke-report.service（判定者自身的旧结论，
 #           由 run-smoke.sh 排除）与 airymax-update-check.service（树内已修）。
@@ -49,7 +49,7 @@
 # 记进预算等于把「崩了」变成「在预算内崩了」。修代码，不加额度。
 # ===========================================================================
 
-# 285H（真机，DMI 83JK）—— 平台条目按指纹 3ba63f38b87a 记账，仅本机生效。
+# 实机平台条目按 DMI 指纹 3ba63f38b87a 记账，仅与同一指纹的机器匹配。
 class=real
 platform 3ba63f38b87a 2026-11-10 ACPI BIOS Error (bug): Failure creating named object [\_SB.PC00.TXHC.RHUB.SS01._UPC]
 platform 3ba63f38b87a 2026-11-10 ACPI Error: AE_ALREADY_EXISTS, During name lookup/catalog

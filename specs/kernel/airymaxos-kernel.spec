@@ -423,7 +423,7 @@ assert_cfg_off CONFIG_EVM_LOAD_X509
 assert_cfg '^CONFIG_BLK_DEV_NVME=[ym]$'
 assert_cfg '^CONFIG_IGC=[ym]$'
 assert_cfg '^CONFIG_RTW89_8852BE=[ym]$'
-# 触控板门禁（ARL-H，LENOVO 83JK）：触控板 ELAN06FA 挂在 \_SB.PC00.I2C0，
+# 触控板门禁（ARL-H 平台）：触控板 ELAN06FA 挂在 \_SB.PC00.I2C0，
 # 即 PCI 00:15.0（8086:7778）。该功能由 intel-lpss-pci 认领并创建 platform
 # 设备，再由 i2c-designware-platform 绑定，i2c_hid_acpi 才有适配器可挂。
 # 基线已给出前两段（=y 与 =m）；实测缺的是 intel_lpss_pci_ids[] 里的 ARL-H
