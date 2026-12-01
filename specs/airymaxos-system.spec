@@ -242,6 +242,7 @@ Source109:      cognition-%{version}.tar.gz
 Source110:      boot-ime.service
 Source111:      asr-gateway.service
 Source112:      airy-tui-exec.service
+Source113:      airymax-session.conf
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -428,6 +429,7 @@ install -d -m 0755 %{buildroot}%{_presetdir}
 install -m 0644 %{SOURCE19} %{SOURCE20} %{buildroot}%{_presetdir}/
 install -d -m 0755 %{buildroot}%{_tmpfilesdir}
 install -m 0644 %{SOURCE73} %{buildroot}%{_tmpfilesdir}/airymax-llm.conf
+install -m 0644 %{SOURCE113} %{buildroot}%{_tmpfilesdir}/airymax-session.conf
 install -m 0644 %{SOURCE49} %{buildroot}/usr/lib/airymaxos/boot-set
 install -d -m 0755 %{buildroot}%{_bindir}
 install -m 0755 %{SOURCE21} %{buildroot}%{_bindir}/airy-disk
@@ -692,6 +694,9 @@ grep -qxF 'SupplementaryGroups=airy-cogn' \
 test -f %{buildroot}%{_tmpfilesdir}/airymax-llm.conf
 grep -qxF 'd /var/lib/airy-llm 0755 airy airy -' \
     %{buildroot}%{_tmpfilesdir}/airymax-llm.conf
+test -f %{buildroot}%{_tmpfilesdir}/airymax-session.conf
+grep -qxF 'd /run/airymaxos/tui 0755 amuser amuser -' \
+    %{buildroot}%{_tmpfilesdir}/airymax-session.conf
 grep -qxF 'ConditionPathExists=/var/lib/airy-llm/manifest.json' \
     %{buildroot}%{_unitdir}/airy-llm.service
 grep -qxF 'Slice=airymax-agent.slice' \
@@ -1071,6 +1076,7 @@ fi
 %{_presetdir}/90-airymax.preset
 %{_presetdir}/99-airymax-default-disable.preset
 %{_tmpfilesdir}/airymax-llm.conf
+%{_tmpfilesdir}/airymax-session.conf
 %{_bindir}/airy-disk
 %{_bindir}/airy-update
 %{_bindir}/airy-model
