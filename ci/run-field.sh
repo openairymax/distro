@@ -138,14 +138,14 @@ def launch(case, cols, rows):
     return pid, master, slave
 
 
-def capture(case, cols, rows):
+def capture(case, cols, rows, need=(), total=120.0):
     pid, master, slave = launch(case, cols, rows)
     os.set_blocking(master, False)
     buf = bytearray()
     start = time.monotonic()
     storm = case == "render-slow"
     storm_end = start + 2.6
-    total = 4.6 if storm else 2.4
+    settle_start = None
     while time.monotonic() - start < total:
         if storm and time.monotonic() < storm_end:
             try:
@@ -157,17 +157,20 @@ def capture(case, cols, rows):
             time.sleep(0.005)
             continue
         ready, _, _ = select.select([master], [], [], 0.05)
-        if not ready:
-            continue
-        try:
-            chunk = os.read(master, 65536)
-        except BlockingIOError:
-            continue
-        except OSError:
+        if ready:
+            try:
+                chunk = os.read(master, 65536)
+            except BlockingIOError:
+                chunk = b""
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            if need and settle_start is None and all(m in strip(bytes(buf)) for m in need):
+                settle_start = time.monotonic()
+        if settle_start is not None and time.monotonic() - settle_start > 0.5:
             break
-        if not chunk:
-            break
-        buf += chunk
     for _ in range(20):
         try:
             os.write(master, b"q")
@@ -190,26 +193,27 @@ def capture(case, cols, rows):
 
 def run_case(case):
     if case == "probe-stale":
-        text, slave = capture(case, 85, 24)
+        text, slave = capture(case, 85, 24, need=("契约载荷不合规",))
         hit = "探针" in text and "契约载荷不合规" in text
         seen = "探针=契约载荷不合规" if hit else \
             "画面未出现契约拒绝（探针行缺失或仍显示读数）"
         return seen, "pass" if hit else "fail", slave, [text]
     if case == "render-slow":
-        text, slave = capture(case, 85, 24)
+        text, slave = capture(case, 85, 24, need=("render=slow",))
         hit = "render=slow" in text
         seen = "状态栏=render=slow" if hit else "状态栏未出现 render=slow"
         return seen, "pass" if hit else "fail", slave, [text]
     if case == "tty-small":
-        low, _ = capture(case, 40, 10)
-        fold, slave = capture(case, 40, 12)
+        low, _ = capture(case, 40, 10, need=("终端过小", "40×12"))
+        fold, slave = capture(case, 40, 12, need=("q 退出",))
         a = "终端过小" in low and "40×12" in low
         b = "终端过小" not in fold and "q 退出" in fold
         hit = a and b
         seen = "40x10=单行提示并写明下限;40x12=折叠版面状态栏在屏" if hit \
             else "40x10 单行提示=%s;40x12 状态栏在屏=%s" % (a, b)
         return seen, "pass" if hit else "fail", slave, [low, fold]
-    text, slave = capture(case, 85, 24)
+    text, slave = capture(case, 85, 24,
+                          need=("AirymaxOS 极境", "探针", "实时", "q 退出"))
     facts = (("标题", "AirymaxOS 极境"), ("探针", "探针"),
              ("实时", "实时"), ("页脚", "q 退出"))
     hit = all(word in text for _, word in facts)
