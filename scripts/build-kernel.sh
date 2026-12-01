@@ -22,15 +22,14 @@
 # ===========================================================================
 set -euo pipefail
 
-readonly E_EXIST=2
-readonly E_INVAL=5
-readonly E_IO=6
-readonly E_NOSUP=11
-readonly E_PERM=12
-
 DISTRO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly DISTRO_ROOT
 
+# shellcheck disable=SC2034  # 由 lib/cli.sh 在 source 时读取
+CLI_TAG="build-kernel"
+
+# shellcheck source=lib/cli.sh
+. "${DISTRO_ROOT}/scripts/lib/cli.sh"
 # shellcheck source=lib/outdir.sh
 . "${DISTRO_ROOT}/scripts/lib/outdir.sh"
 # shellcheck source=lib/arch.sh
@@ -78,25 +77,6 @@ usage()
   DIR/RPMS/<arch>/*.rpm                         内核 RPM
   DIR/build-manifest.txt                        配方与 RPM 的 SHA-256 清单
 EOF
-}
-
-die()
-{
-    local code="$1"
-    shift
-    printf 'build-kernel: %s\n' "$*" >&2
-    exit "${code}"
-}
-
-need()
-{
-    command -v "$1" >/dev/null 2>&1 ||
-        die "${E_NOSUP}" "缺少内核构建工具: $1"
-}
-
-optarg()
-{
-    [ "$2" -ge 2 ] || die "${E_INVAL}" "$1 缺少参数"
 }
 
 parse_args()
@@ -175,8 +155,8 @@ check_tree()
 
 make_ver()
 {
-    local key eq val rest v="" p="" s="" e=""
-    while read -r key eq val rest; do
+    local key _ val rest v="" p="" s="" e=""
+    while read -r key _ val rest; do
         case "$key" in
         VERSION) v="$val" ;;
         PATCHLEVEL) p="$val" ;;

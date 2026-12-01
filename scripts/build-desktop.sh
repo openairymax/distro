@@ -35,14 +35,14 @@
 # ===========================================================================
 set -euo pipefail
 
-readonly E_EXIST=2
-readonly E_INVAL=5
-readonly E_IO=6
-readonly E_NOSUP=11
-
 DISTRO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly DISTRO_ROOT
 
+# shellcheck disable=SC2034  # 由 lib/cli.sh 在 source 时读取
+CLI_TAG="build-desktop"
+
+# shellcheck source=lib/cli.sh
+. "${DISTRO_ROOT}/scripts/lib/cli.sh"
 # shellcheck source=lib/outdir.sh
 . "${DISTRO_ROOT}/scripts/lib/outdir.sh"
 # shellcheck source=lib/arch.sh
@@ -121,31 +121,12 @@ usage()
 EOF
 }
 
-die()
-{
-    local code="$1"
-    shift
-    printf 'build-desktop: %s\n' "$*" >&2
-    exit "${code}"
-}
-
-need()
-{
-    command -v "$1" >/dev/null 2>&1 ||
-        die "${E_NOSUP}" "缺少镜像构建工具: $1"
-}
-
 need_closure()
 {
     if [ "$CLOSURE" -ne 1 ]; then
         return 0
     fi
     need dnf
-}
-
-optarg()
-{
-    [ "$2" -ge 2 ] || die "${E_INVAL}" "$1 缺少参数"
 }
 
 parse_args()

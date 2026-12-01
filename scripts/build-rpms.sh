@@ -31,15 +31,14 @@
 # ===========================================================================
 set -euo pipefail
 
-readonly E_EXIST=2
-readonly E_INVAL=5
-readonly E_IO=6
-readonly E_NOSUP=11
-readonly E_PERM=12
-
 DISTRO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 readonly DISTRO_ROOT
 
+# shellcheck disable=SC2034  # 由 lib/cli.sh 在 source 时读取
+CLI_TAG="build-rpms"
+
+# shellcheck source=lib/cli.sh
+. "${DISTRO_ROOT}/scripts/lib/cli.sh"
 # shellcheck source=lib/outdir.sh
 . "${DISTRO_ROOT}/scripts/lib/outdir.sh"
 # shellcheck source=lib/arch.sh
@@ -108,25 +107,6 @@ usage()
 → 配方摘要；同时以 airy_build_id 宏注入 rpmbuild，由 airymaxos-release 写入
 os-release 的 BUILD_ID 与 /etc/airymaxos-build。
 EOF
-}
-
-die()
-{
-    local code="$1"
-    shift
-    printf 'build-rpms: %s\n' "$*" >&2
-    exit "${code}"
-}
-
-need()
-{
-    command -v "$1" >/dev/null 2>&1 ||
-        die "${E_NOSUP}" "缺少构建工具: $1"
-}
-
-optarg()
-{
-    [ "$2" -ge 2 ] || die "${E_INVAL}" "$1 缺少参数"
 }
 
 def_split()

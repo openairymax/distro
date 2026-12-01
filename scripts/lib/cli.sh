@@ -33,7 +33,7 @@ die()
 need()
 {
     command -v "$1" >/dev/null 2>&1 ||
-        die "${E_NOSUP}" "缺少镜像构建工具: $1"
+        die "${E_NOSUP}" "缺少构建工具: $1"
 }
 
 optarg()
