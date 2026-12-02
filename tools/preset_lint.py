@@ -36,7 +36,9 @@ from pathlib import Path
 from lint_common import Issue, dump, report
 
 DIRECTIVE = re.compile(r"^(enable|disable|ignore)(?:\s+(.*))?$")
-TYPES = (".service", ".target", ".timer")
+# .path 与其余类型同等对待：只要带 [Install] 就属于「会被 preset-all 拉起」
+# 的集合，必须被显式 disable 覆盖（P003），拼写漂移同样由 P005 判定。
+TYPES = (".service", ".target", ".timer", ".path")
 ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "presets"
 UNITS = ROOT.parent / "system" / "units"

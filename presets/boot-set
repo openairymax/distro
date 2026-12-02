@@ -48,6 +48,13 @@ airy-tui-exec.service
 # 分支显式 start，固定启用会让选择器的结论失去意义。
 airy-session-choice.service
 
+# 注销回落：会话清理钩子运行在桌面会话的受限域里，不能直接启动系统单元，
+# 只写 /run/airymaxos/session/logout-request；本单元在 systemd 自己的域内把
+# 请求翻译成一次 @tui 切换。不启用时症状是「注销后停在登录界面之前」——
+# 桌面已停掉、切换单元从未启动，从任何服务状态都看不出来。请求文件由切换
+# 事务处理前删除，文件再次出现才会再次触发。
+airy-session-logout.path
+
 # 首启联机就绪：net-doctor 只答「为什么没网」，桌面就绪只答「桌面起没起」，
 # 装机验收要答的是「装完能不能联网」。探针有界等待四元组（地址/来源/网关/
 # DNS）并把结论写成 AIRYMAX-NET-READY/OFFLINE 落串口，宿主机据此判定，不再

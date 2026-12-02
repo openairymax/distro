@@ -6,8 +6,12 @@
 #
 # 交付口径：交付账户是自动登录的，注销若回到 greeter，greeter 会按
 # autologin-user-timeout=0 立刻再登进桌面——用户看到的是「注销没反应」。
-# 这里把注销解释为「切到 TUI」：写下去向原因，提交切换作业，随即返回，
+# 这里把注销解释为「切到 TUI」：写下去向原因与请求文件，随即返回，
 # lightdm 自己会在座位停掉时退出。
+#
+# 本进程运行在 lightdm 的受限域里，没有启动系统单元的权限；直接
+# `systemctl start` 会被 SELinux 拒绝。启动动作由 airy-session-logout.path
+# 在 systemd 自己的域内完成（§17.19.30）。
 #
 # 四处不动作，都是为了避免把别的流程搅进去：
 #   * 系统不在 running/degraded（关机、早期引导）：此时停座位属于关机链路；
@@ -49,6 +53,11 @@ printf 'logout\n' >"$AIRY_SESSION_DIR/.switch-reason.new" 2>/dev/null || exit 0
 mv -f "$AIRY_SESSION_DIR/.switch-reason.new" "$AIRY_SESSION_DIR/switch-reason" ||
     exit 0
 
+# 只投递请求，不启动单元：path 单元看到文件出现后自行拉起切换单元，
+# 切换事务处理前会删掉请求，下一次注销才能再次触发。
+: >"$AIRY_SESSION_DIR/.logout-request.new" 2>/dev/null || exit 0
+mv -f "$AIRY_SESSION_DIR/.logout-request.new" "$AIRY_SESSION_DIR/logout-request" ||
+    exit 0
+
 echo "AIRYMAX-SESSION-LOGOUT reason=logout"
-systemctl --no-block start airy-session-switch@tui.service 2>/dev/null
 exit 0

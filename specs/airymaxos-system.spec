@@ -244,6 +244,7 @@ Source111:      asr-gateway.service
 Source112:      airy-tui-exec.service
 Source113:      airymax-session.conf
 Source114:      10-airymax-plymouth-quit.conf
+Source115:      airy-session-logout.path
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -390,6 +391,10 @@ install -m 0644 %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4} %{SOURCE5} \
     %{SOURCE80} %{SOURCE110} %{SOURCE111} %{SOURCE112} %{SOURCE95} %{SOURCE96} \
     %{SOURCE97} \
     %{buildroot}%{_unitdir}/
+# 注销回落的触发面单独落一条安装规则：发版 gate 的交付路径表按绝对路径
+# 逐条核对，批量 install 的 Source 列表展开不出文件名（§17.19.30）。
+install -m 0644 %{SOURCE115} \
+    %{buildroot}%{_unitdir}/airy-session-logout.path
 install -m 0644 %{SOURCE0} %{SOURCE15} %{buildroot}%{_unitdir}/
 install -d -m 0755 %{buildroot}%{_unitdir}/user.slice.d
 install -m 0644 %{SOURCE46} \
@@ -851,9 +856,22 @@ grep -qxF 'TimeoutStartSec=300' \
 ! grep -q '^\[Install\]' %{buildroot}%{_unitdir}/airy-session-switch@.service
 # 注销钩子只在 lightdm 会话结束后跑，写错目标实例名的表现是「注销后仍回
 # 桌面」，从日志里看不出。可执行位与语法同判据。
+test -f %{buildroot}%{_unitdir}/airy-session-logout.path
+grep -qxF 'PathExists=/run/airymaxos/session/logout-request' \
+    %{buildroot}%{_unitdir}/airy-session-logout.path
+grep -qxF 'Unit=airy-session-switch@tui.service' \
+    %{buildroot}%{_unitdir}/airy-session-logout.path
+grep -qxF 'WantedBy=multi-user.target' \
+    %{buildroot}%{_unitdir}/airy-session-logout.path
+grep -qxF 'disable airy-session-logout.path' \
+    %{buildroot}%{_presetdir}/90-airymax.preset
+# 注销钩子只投递请求、不启动单元：它跑在会话的受限域里，直接 systemctl
+# start 会被拒绝；启动由 path 单元在 systemd 自己的域内完成（§17.19.30）。
 test -x %{buildroot}/usr/lib/airymaxos/desktop/airy-session-cleanup.sh
 sh -n %{buildroot}/usr/lib/airymaxos/desktop/airy-session-cleanup.sh
-grep -qxF 'systemctl --no-block start airy-session-switch@tui.service 2>/dev/null' \
+grep -qxF ': >"$AIRY_SESSION_DIR/.logout-request.new" 2>/dev/null || exit 0' \
+    %{buildroot}/usr/lib/airymaxos/desktop/airy-session-cleanup.sh
+! grep -q 'systemctl --no-block start airy-session-switch' \
     %{buildroot}/usr/lib/airymaxos/desktop/airy-session-cleanup.sh
 test -f %{buildroot}%{_unitdir}/airy-boot-mount.service
 grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 基础挂载 3 root,boot,efi /usr/lib/airymaxos/scripts/boot_mount.sh' \
@@ -989,7 +1007,7 @@ for unit in airy-rt-bandwidth.service airy-rt-memcap.service \
     airy-disk-health.timer airymax-update-check.timer \
     airy-boot-mount.service airy-boot-watch.timer \
     airymax-net-doctor.service boot-ime.service asr-gateway.service \
-    airy-tui-exec.service; do
+    airy-tui-exec.service airy-session-logout.path; do
     grep -qxF "${unit}" %{buildroot}/usr/lib/airymaxos/boot-set || exit 1
 done
 # 单元引用的六条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
@@ -1082,6 +1100,7 @@ fi
 %{_unitdir}/plymouth-quit.service.d/*.conf
 %{_unitdir}/*.target
 %{_unitdir}/*.timer
+%{_unitdir}/*.path
 %{_presetdir}/90-airymax.preset
 %{_presetdir}/99-airymax-default-disable.preset
 %{_tmpfilesdir}/airymax-llm.conf
