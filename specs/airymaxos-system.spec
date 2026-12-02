@@ -117,7 +117,7 @@
 # spec-lint: source-bundle ../../cognition
 
 %global airy_version 0.0.5
-%global airy_release 5
+%global airy_release 6
 %{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 %{!?_presetdir:%global _presetdir /usr/lib/systemd/system-preset}
 %{!?_tmpfilesdir:%global _tmpfilesdir /usr/lib/tmpfiles.d}
