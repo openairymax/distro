@@ -243,6 +243,7 @@ Source110:      boot-ime.service
 Source111:      asr-gateway.service
 Source112:      airy-tui-exec.service
 Source113:      airymax-session.conf
+Source114:      10-airymax-plymouth-quit.conf
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -405,11 +406,14 @@ install -m 0644 %{SOURCE68} \
 install -m 0644 %{SOURCE69} \
     %{buildroot}%{_unitdir}/dbus.socket.d/20-airymax-listen-run.conf
 install -d -m 0755 %{buildroot}%{_unitdir}/lightdm.service.d \
-    %{buildroot}%{_unitdir}/airymax-desktop-ready.service.d
+    %{buildroot}%{_unitdir}/airymax-desktop-ready.service.d \
+    %{buildroot}%{_unitdir}/plymouth-quit.service.d
 install -m 0644 %{SOURCE76} \
     %{buildroot}%{_unitdir}/lightdm.service.d/10-airymax-session-choice.conf
 install -m 0644 %{SOURCE77} \
     %{buildroot}%{_unitdir}/airymax-desktop-ready.service.d/20-airymax-session-mode.conf
+install -m 0644 %{SOURCE114} \
+    %{buildroot}%{_unitdir}/plymouth-quit.service.d/10-airymax-plymouth-quit.conf
 # 判据与状态写入跟调用它们的单元同包：两者同属一个安装事务，升级时不会出现
 # 「单元已经换成新版、判据还是旧的」。两处都以绝对路径调用，落点固定。
 install -d -m 0755 %{buildroot}/usr/lib/airymaxos/desktop
@@ -810,6 +814,9 @@ grep -qxF 'ExecCondition=/usr/lib/airymaxos/desktop/airy-session-cond.sh gui air
     %{buildroot}%{_unitdir}/airymax-desktop-ready.service.d/20-airymax-session-mode.conf
 grep -qxF 'ExecStartPost=-+/usr/lib/airymaxos/desktop/airy-session-state gui' \
     %{buildroot}%{_unitdir}/airymax-desktop-ready.service.d/20-airymax-session-mode.conf
+test -f %{buildroot}%{_unitdir}/plymouth-quit.service.d/10-airymax-plymouth-quit.conf
+grep -qxF 'ConditionPathExists=/run/plymouth/pid' \
+    %{buildroot}%{_unitdir}/plymouth-quit.service.d/10-airymax-plymouth-quit.conf
 # 判据与状态写入必须是可执行脚本：缺可执行位时 systemd 只报 203/EXEC，从单元
 # 状态上看不出是权限问题。三个出口在此复跑：无 desired 放行（没有选择器的
 # 机器保持原行为）、desired=tui 时 gui 判据必须拒绝、参数非法必须拒绝。
@@ -1071,6 +1078,8 @@ fi
 %{_unitdir}/lightdm.service.d/*.conf
 %dir %{_unitdir}/airymax-desktop-ready.service.d
 %{_unitdir}/airymax-desktop-ready.service.d/*.conf
+%dir %{_unitdir}/plymouth-quit.service.d
+%{_unitdir}/plymouth-quit.service.d/*.conf
 %{_unitdir}/*.target
 %{_unitdir}/*.timer
 %{_presetdir}/90-airymax.preset
