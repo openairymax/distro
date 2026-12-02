@@ -59,6 +59,13 @@ fi
 # shellcheck source=boot_state.sh
 . "${BOOT_STATE}"
 
+# 切换路径的基线页：切换入口在拉起探针前写下当时的失败单元，探针据此只对
+# 本轮新增的失败负责。开机路径没有这页（/run 为 tmpfs），仍做全量记账。
+FAILED_BASE="${AIRYMAX_FAILED_BASE:-/run/airymaxos/session/ready-base}"
+if [ -r "${FAILED_BASE}" ]; then
+    export AIRYMAX_FAILED_BASE="${FAILED_BASE}"
+fi
+
 UI_LIB="${AIRYMAX_UI_LIB:-${0%/*}/../scripts/ui.sh}"
 if [ ! -r "${UI_LIB}" ]; then
     printf 'AIRYMAX-DESKTOP-FAIL reason=ui-lib path=%s\n' "${UI_LIB}"

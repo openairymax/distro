@@ -21,6 +21,11 @@
 # 这两个标记是观测通道，不参与任何判定；判定只看 AIRYMAX-BOOT-HEALTH 与
 # AIRYMAX-BOOT-DEGRADED。
 #
+# 运行期切换复用同一个就绪探针，但切换只应对「本次切换新增」的失败负责：
+# 切换入口在拉起探针前把当时的失败单元写到 AIRYMAX_FAILED_BASE 指向的页，
+# 这里的记账先剔除这页上的单元再判定。开机路径不设该变量，仍做全量启动
+# 记账，失败单元无论是否与桌面相关都如实上报。
+#
 # 部署：airymaxos-release 包安装到 /usr/lib/airymaxos/desktop/。
 # 依赖：bash、systemctl、journalctl、awk、sed、con.sh（console 通道）。
 # ===========================================================================
@@ -124,11 +129,16 @@ unit_evidence()
 
 boot_health()
 {
-    local list total shown
+    local list total shown base="${AIRYMAX_FAILED_BASE:-}"
 
     if ! list=$(failed_units); then
         say 'AIRYMAX-BOOT-DEGRADED failed=unknown units=none\n'
         return 1
+    fi
+    if [ -n "${base}" ] && [ -s "${base}" ]; then
+        list=$(printf '%s\n' "${list}" |
+            awk 'NR == FNR { skip[$0] = 1; next }
+                 NF && !($0 in skip)' "${base}" -)
     fi
     if [ -z "${list}" ]; then
         say 'AIRYMAX-BOOT-HEALTH failed=0\n'
