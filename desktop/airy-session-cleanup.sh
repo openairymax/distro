@@ -9,8 +9,9 @@
 # 这里把注销解释为「切到 TUI」：写下去向原因，提交切换作业，随即返回，
 # lightdm 自己会在座位停掉时退出。
 #
-# 三处不动作，都是为了避免把别的流程搅进去：
+# 四处不动作，都是为了避免把别的流程搅进去：
 #   * 系统不在 running/degraded（关机、早期引导）：此时停座位属于关机链路；
+#   * 切换事务持锁：正向切换正在停启会话，此时再提交反向作业会与它对抗；
 #   * desired 已是 tui：切换正在进行，重复提交只会让两个作业抢同一批单元；
 #   * 目录不可写：没有状态面就没有切换，直接返回，不猜。
 #
@@ -36,6 +37,9 @@ esac
 
 want=$(cat "$AIRY_SESSION_DIR/desired" 2>/dev/null)
 [ "$want" = "tui" ] && exit 0
+
+holder=$(cat "$AIRY_SESSION_DIR/.switching" 2>/dev/null)
+[ -n "$holder" ] && [ -d "/proc/$holder" ] && exit 0
 
 # 目录由写者自建（0755 root，§14.15 F-48）；先建再定权限，避免父目录
 # 不存在时 mkdir -p -m 只对最深一层生效的差异。

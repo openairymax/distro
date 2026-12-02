@@ -14,6 +14,10 @@
 # 目标会话；目标会话就绪时这次对齐把两者收回到同一值，失败回滚因此不需要
 # 额外的回写步骤。
 #
+# 切换事务在途时跳过：此间状态页由切换单元在就绪判据通过后统一写，会话自己
+# 抢写会让门禁在 worker 校验前台之前就读到「已就绪」。锁内记的是持锁 PID，
+# 进程不存在即视为陈旧，不据此拒绝。
+#
 # 写入走同目录临时文件 + rename，读取方不会看到半行。
 #
 # SSoT: 0.0.5 方案 §14.15。
@@ -37,6 +41,12 @@ esac
 if ! mkdir -p -m 0755 "${DIR}" 2>/dev/null; then
     printf 'AIRYMAX-SESSION-STATE mode=%s mkdir=%s\n' "${mode}" "${DIR}" >&2
     exit 1
+fi
+
+holder=$(cat "${DIR}/.switching" 2>/dev/null)
+if [ -n "${holder}" ] && [ -d "/proc/${holder}" ]; then
+    printf 'AIRYMAX-SESSION-STATE mode=%s skip=switching\n' "${mode}"
+    exit 0
 fi
 
 for name in mode desired; do
