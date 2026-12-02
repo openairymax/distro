@@ -10,7 +10,10 @@
 # 对 0.0.5 出厂能力面的四格（probe-stale、render-slow、tty-small、
 # display-zh）各开一个独立 pty 运行 boot-tui，从真实画面推出 observed，
 # 调用唯一采集器 tools/tui_field_collect.sh 落成 .field，并把记录与逐格
-# 剥离 ANSI 的原始帧以 AIRYMAX-FIELD| 前缀写标准输出与 stream 文件。
+# 剥离 ANSI 的原始帧分块写到标准输出与 stream 文件：每块一行
+#   AIRYMAX-FIELD-CHUNK|<rid>|<seq>/<total>|<base64 片段>
+# 一条记录常在数 KB，单行写串口会被 console 按行上限拆断，尾行丢掉前缀
+# 后无法还原；分块后每块远低于该上限，接收端按 rid 重组并可精确定位缺块。
 #
 # 记录不覆盖：采集器对同名 .field 直接拒绝，驱动在生成前先看文件是否
 # 已存在，因此同一次开机重跑幂等。机器身份（os/build/arch/host/终端
@@ -79,6 +82,7 @@ ANSI = re.compile(
     rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[@-_]")
 CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 LIMIT = 8192
+CHUNK = 512
 # F5 重绘：停顿读端时持续送键，让绘制写满 pty 输出队列，帧时才会超限。
 F5 = b"\x1b[15~"
 
@@ -95,12 +99,18 @@ def store(path, data):
 
 
 def emit(path, data):
-    line = "AIRYMAX-FIELD|" + base64.b64encode(
+    b64 = base64.b64encode(
         path.encode("ascii") + b"\n" + data).decode("ascii")
-    print(line, flush=True)
+    rid = os.urandom(4).hex()
+    total = (len(b64) + CHUNK - 1) // CHUNK
     with open(os.path.join(OUT, "stream"), "a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
-        fh.flush()
+        for seq in range(total):
+            piece = b64[seq * CHUNK:(seq + 1) * CHUNK]
+            line = "AIRYMAX-FIELD-CHUNK|%s|%d/%d|%s" % (
+                rid, seq + 1, total, piece)
+            print(line, flush=True)
+            fh.write(line + "\n")
+            fh.flush()
 
 
 def shim():
