@@ -1,0 +1,7 @@
+# AirymaxOS RPM 发行号的唯一事实源。
+#
+# distro/scripts/build-rpms.sh 读取本文件，并以 --define airy_release 注入
+# 全部配方；配方内的默认值 1 只用于脱离构建驱动的单配方展开。发行号只改
+# 这一行，同一次构建的所有包 NEVRA 同步前进——发行包载荷不会因 NEVRA 未变
+# 而被包管理器当成「已安装」跳过。
+7

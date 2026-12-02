@@ -31,7 +31,7 @@
 # ===========================================================================
 
 %global airy_version 0.0.5
-%global airy_release 1
+%{!?airy_release:%global airy_release 1}
 # 内核 ABI。抬基线时只改这里与内核配方的 %%(kernel_version) 两处，同源断言
 # 保证两者不会各自漂移（tests/tools/test_fw_contract.py 的 abi 用例）。
 %global kernel_abi 6.6.161

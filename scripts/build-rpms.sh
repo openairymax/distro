@@ -187,6 +187,25 @@ set_build_id()
     DEFS+=("airy_build_id ${BUILD_ID}")
 }
 
+# 发行号取自单一事实源：全部配方只保留脱离驱动的默认值 1，真实值统一在这里
+# 注入。否则各配方各写一份，抬号时容易只改其一，包管理器会按旧 NEVRA 把
+# 发行包载荷当成「已安装」跳过。
+set_release()
+{
+    local file="${DISTRO_ROOT}/specs/airy-release" value def
+
+    [ -r "$file" ] || die "${E_INVAL}" "缺少发行号文件: $file"
+    value="$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$file" |
+        tr -d '[:space:]')"
+    case "$value" in
+    ''|*[!0-9]*) die "${E_INVAL}" "发行号非法: $file" ;;
+    esac
+    for def in "${DEFS[@]}"; do
+        case "$def" in "airy_release "*) return 0 ;; esac
+    done
+    DEFS+=("airy_release $value")
+}
+
 collect_specs()
 {
     local dir file
@@ -724,6 +743,7 @@ main()
     collect_specs
     uniq_specs
     set_build_id
+    set_release
     need rpmbuild
     need rpmspec
     need sha256sum

@@ -74,7 +74,7 @@
 # spec-lint: source-root ../../system/tui/polkit
 
 %global airy_version 0.0.5
-%global airy_release 1
+%{!?airy_release:%global airy_release 1}
 # 桌面版本随冻结点滚动，写在 /etc/airymaxos/desktop-version，供控制中心
 # 「关于」页读取。控制中心自己不猜版本：缺文件即只显示桌面名。此宏与
 # lockfile/ukui-components.yaml 的 ukui-control-center 版本由
