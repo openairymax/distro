@@ -2176,12 +2176,14 @@ m15_sh()
 }
 
 # 实例所在 tracefs：新挂载点优先，内核只给 debugfs 兼容路径时退回旧点。
+# tracefs 根目录是 0700 root，非特权的 -d 一律判不存在，会把「实例在、
+# 当前用户看不见」误记成「实例缺失」，因此可见性判断与读写一样走 sudo。
 m15_tf()
 {
     local root
 
     for root in /sys/kernel/tracing /sys/kernel/debug/tracing; do
-        [ -d "${root}/instances/agent_trace" ] || continue
+        sudo -n test -d "${root}/instances/agent_trace" || continue
         printf '%s' "${root}/instances/agent_trace"
         return 0
     done
