@@ -33,3 +33,15 @@
 # req_prot = 7
 # ===========================================================================
 schema = 1
+
+# 未绑定任务（agent_id=0）是 AirymaxOS 的普通进程集合：桌面会话、浏览器、
+# JIT 运行时都在这里，它们不由 AirymaxRT 绑定、也不受 agent 约束管辖。
+#
+# 清单曾为空：钩子对未绑定任务同样 fail-closed 拒绝，285H 上 Firefox 启动后
+# 第一次「RW→R|X」mprotect 即返回 EACCES，进程随即 SIGSEGV（取证见施工图纸
+# §17.19.41）。W^X 的目标是约束被绑定的 agent 任务，未绑定任务必须保留
+# Linux 既有语义；故登记这一条并写明理由，agent 任务的拒绝面不变。
+#
+[[exception]]
+name = "unbound-tasks"
+agent_id = 0
