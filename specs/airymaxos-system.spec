@@ -115,6 +115,7 @@
 # spec-lint: source-bundle ../../security
 # spec-lint: source-bundle ../../cloudnative
 # spec-lint: source-bundle ../../cognition
+# spec-lint: source-bundle ../../system/obs
 
 %global airy_version 0.0.5
 %{!?airy_release:%global airy_release 1}
@@ -245,6 +246,7 @@ Source112:      airy-tui-exec.service
 Source113:      airymax-session.conf
 Source114:      10-airymax-plymouth-quit.conf
 Source115:      airy-session-logout.path
+Source116:      obs-%{version}.tar.gz
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -335,6 +337,9 @@ tar -xzf %{SOURCE108}
 # 认知用户态只编 Thinkdual 一个 CLI；它经默认相对路径读取上面还原的
 # kernel/include/uapi，不复制任何 [SC] 枚举取值。
 tar -xzf %{SOURCE109}
+# 三个观测 CLI（token/mem/perf）同属 system/obs：整目录交付后各自出树构建，
+# token/mem 复用上面还原的 kernel/include/uapi 契约头，perf 不读内核头。
+tar -xzf %{SOURCE116}
 
 %build
 gcc %{optflags} -std=c11 -Wall -Wextra -Werror -o airy-rt-lat \
@@ -369,6 +374,18 @@ cmake -S cognition/flow -B cognition-flow-build -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=OFF
 cmake --build cognition-flow-build -j "$(nproc 2>/dev/null || printf '1')" \
     --target airy-cogflow
+# 三个观测 CLI 共用 system/obs 的公共解析层，各自独立出树构建。token/mem 的
+# 构建入口未传 AIRY_HDR_ROOT 时默认取 %%prep 还原的 kernel/include/uapi，并以
+# -idirafter 排在系统目录之后；perf 不读内核头，无需额外变量。
+cmake -S obs/token -B obs-token-build -DCMAKE_BUILD_TYPE=Release
+cmake --build obs-token-build -j "$(nproc 2>/dev/null || printf '1')" \
+    --target airy-token
+cmake -S obs/mem -B obs-mem-build -DCMAKE_BUILD_TYPE=Release
+cmake --build obs-mem-build -j "$(nproc 2>/dev/null || printf '1')" \
+    --target airy-mem
+cmake -S obs/perf -B obs-perf-build -DCMAKE_BUILD_TYPE=Release
+cmake --build obs-perf-build -j "$(nproc 2>/dev/null || printf '1')" \
+    --target airy-perf
 # 会话入口与桌面共用同一份 TUI 工作区：按键判定、状态写入与渲染都在库里，
 # 三个入口只做进程边界。归档内 vendor/ 是唯一依赖来源，离线编译，构建机
 # 不访问 crates.io；CARGO_HOME 落进构建目录，避免写用户家目录。
@@ -467,6 +484,10 @@ install -d -m 0755 %{buildroot}%{_datadir}/airymax/landlock
 install -m 0644 security/landlock/policies/agent.conf \
     %{buildroot}%{_datadir}/airymax/landlock/agent.conf
 install -m 0755 airy-rt-lat %{buildroot}%{_bindir}/airy-rt-lat
+# 三个观测 CLI 与其它入口同放 /usr/bin：token/mem 读 /proc/airy，perf 编排上游 perf。
+install -m 0755 obs-token-build/airy-token %{buildroot}%{_bindir}/airy-token
+install -m 0755 obs-mem-build/airy-mem %{buildroot}%{_bindir}/airy-mem
+install -m 0755 obs-perf-build/airy-perf %{buildroot}%{_bindir}/airy-perf
 # 六条路径由单元 ExecStart 直接给出，缺一条就是开机降级；安装时不改名、
 # 不建软链，保持与单元文本逐字一致。
 for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway airy-tui-exec; do
@@ -627,6 +648,9 @@ test -x %{buildroot}%{_bindir}/airy-agent
 test -x %{buildroot}%{_bindir}/airy-memory
 test -x %{buildroot}%{_bindir}/airy-station
 test -x %{buildroot}%{_bindir}/airy-rt-lat
+test -x %{buildroot}%{_bindir}/airy-token
+test -x %{buildroot}%{_bindir}/airy-mem
+test -x %{buildroot}%{_bindir}/airy-perf
 # 守护二进制、出厂配置与设备规则必须一起落盘：单元只引用路径，三件缺
 # 任何一件都要等到开机才暴露，且症状是 inactive 而不是安装失败。
 for airy_daemon in config_d logger_d macro_d; do
@@ -1148,6 +1172,9 @@ fi
 %{_bindir}/airy-station
 %{_bindir}/airy-landlock
 %{_bindir}/airy-rt-lat
+%{_bindir}/airy-token
+%{_bindir}/airy-mem
+%{_bindir}/airy-perf
 %{_sbindir}/config_d
 %{_sbindir}/logger_d
 %{_sbindir}/macro_d

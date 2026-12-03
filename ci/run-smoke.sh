@@ -57,7 +57,8 @@
 #   T13 免密桌面：空闲锁屏关闭，交付账户在 nopasswdlogin 组内
 #   T14 运行期软件源：已安装系统的每个启用段都指向可解析的基底镜像
 #   T15 启动参数：/etc/default/grub 持有 loglevel=5 plymouth.enable=0，os-prober 已关闭
-#   T16 观测工具：airy-bench / airy-observe / airy-demo 随镜像交付且自检为 ok
+#   T16 观测工具：airy-bench / airy-observe / airy-demo 自检为 ok，
+#       airy-token / airy-mem / airy-perf 可执行并复现文档化缺省退出码
 #   T17 系统盘布局：/ 与 /data 各挂在一个分区上，且不是同一个分区
 #   T18 构建来源：os-release 的 BUILD_ID 与 /etc/airymaxos-build 逐字相同，
 #       字符集与长度符合驱动写入口径；给出期望值时还要求两者相同
@@ -1265,16 +1266,20 @@ t15_brand_cfg() {
     }
 }
 
-# T16 观测工具：airy-bench、airy-observe 与 airy-demo 随发行包装进 /usr/bin。
-# 三者都是现场演示与故障定位的入口，装机后跑不起来等于没装。这里只断言它们
-# 在装机系统内可直接执行且自检为 ok：bench 与 demo 取 --check（demo 只清点
-# 对端与终端，不重复度量），observe 取 --static --root（只读文件，不依赖活动
-# 会话）。观测数值随机器的负载波动，不进判定；判定只看工具自身给的 status。
+# T16 观测工具：airy-bench、airy-observe、airy-demo 与三个 obs CLI
+# （airy-token/airy-mem/airy-perf）随发行包装进 /usr/bin。前三个是现场演示与
+# 故障定位入口，obs CLI 对应验收条目 CA-066/072/074，装机后跑不起来等于没装。
+# 这里只断言它们在装机系统内可直接执行：bench 与 demo 取 --check，observe 取
+# --static --root（只读文件）。obs CLI 以空根触发缺快照路径——token/mem 期望
+# 退出 3，perf 对不存在的报告期望退出 4；有 agent 时数值随负载变化，不进判定。
 t16_obs_tools() {
-    local out
+    local out tmp rc tool
     need airy-bench || return 1
     need airy-observe || return 1
     need airy-demo || return 1
+    need airy-token || return 1
+    need airy-mem || return 1
+    need airy-perf || return 1
     out=$(airy-bench --check 2>&1) || {
         printf '%s\n' "${out}"
         return 1
@@ -1301,7 +1306,24 @@ t16_obs_tools() {
         printf '%s\n' "${out}"
         return 1
     }
-    printf 'bench=ok demo=ok observe=ok\n'
+    tmp=$(mktemp -d) || return 1
+    for tool in airy-token airy-mem; do
+        out=$("${tool}" --root "${tmp}" top --json 2>&1)
+        rc=$?
+        if [ "${rc}" -ne 3 ]; then
+            printf '%s top rc=%s (want 3): %s\n' "${tool}" "${rc}" "${out}"
+            rm -rf "${tmp}"
+            return 1
+        fi
+    done
+    out=$(airy-perf report --input "${tmp}/missing.perf.data" 2>&1)
+    rc=$?
+    rm -rf "${tmp}"
+    if [ "${rc}" -ne 4 ]; then
+        printf 'airy-perf report rc=%s (want 4): %s\n' "${rc}" "${out}"
+        return 1
+    fi
+    printf 'bench=ok demo=ok observe=ok token=ok mem=ok perf=ok\n'
 }
 
 # T17 系统盘布局：安装器把系统与数据放在两个独立分区上，数据分区才能单独
