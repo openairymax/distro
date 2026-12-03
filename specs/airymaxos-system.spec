@@ -523,6 +523,14 @@ tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE87}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE98}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE99}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE100}
+# 默认抑制规则是运维可覆盖的配置数据，按 CMake 的安装布局落到 share，
+# 不随 Python 包留在 site-packages：守护的 DEFAULT_RULES 只认 share 与
+# /etc 两处，数据留在包内时守护起得来却加载不到规则，CLI 也会以
+# 「no rules directory found」告终。
+install -d -m 0755 %{buildroot}%{_datadir}/airymax/alert/rules.d
+install -m 0644 %{buildroot}%{python3_sitelib}/alert_d/rules/10-default.json \
+    %{buildroot}%{_datadir}/airymax/alert/rules.d/10-default.json
+rm -rf %{buildroot}%{python3_sitelib}/alert_d/rules
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE102}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE104}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE106}
@@ -708,6 +716,11 @@ test -f %{buildroot}%{_unitdir}/airymax-backup.service
 test -f %{buildroot}%{_unitdir}/airymax-backup.timer
 grep -qxF 'ExecStart=/usr/bin/airy-alertd' \
     %{buildroot}%{_unitdir}/airy-alert.service
+test -s %{buildroot}%{_datadir}/airymax/alert/rules.d/10-default.json
+PYTHONPATH=%{buildroot}%{python3_sitelib} python3 -B -c '
+from alert_d.rules import load_rules
+got = load_rules("%{buildroot}%{_datadir}/airymax/alert/rules.d")
+assert got, "default rules empty"'
 grep -qxF 'ExecStart=/usr/bin/airy-backup --actor systemd auto' \
     %{buildroot}%{_unitdir}/airymax-backup.service
 test -f %{buildroot}%{_unitdir}/airymax-update-check.timer
@@ -1210,6 +1223,9 @@ fi
 %{_datadir}/airymaxos/ime/base.dict
 %dir %{_datadir}/airymaxos/asr
 %dir %{_datadir}/airymax
+%dir %{_datadir}/airymax/alert
+%dir %{_datadir}/airymax/alert/rules.d
+%{_datadir}/airymax/alert/rules.d/10-default.json
 %dir %{_datadir}/airymax/landlock
 %{_datadir}/airymax/landlock/agent.conf
 %dir %{_sysconfdir}/airymaxos
