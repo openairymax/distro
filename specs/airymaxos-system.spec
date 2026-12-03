@@ -748,6 +748,14 @@ grep -qxF 'ExecStart=/usr/bin/boot-tui' \
     %{buildroot}%{_unitdir}/boot-tui.service
 grep -qxF 'ExecStartPost=-+/usr/lib/airymaxos/desktop/airy-session-state tui' \
     %{buildroot}%{_unitdir}/boot-tui.service
+# 会话入口要在共用目录里 bind /run/airy/input.sock：目录 0770、Preserve=yes
+# 缺一不可——前者决定能不能 bind，后者决定退出 TUI 时会不会连带删掉另外
+# 三条守护套接字，让再切回 TUI 时无入口可用。
+grep -qxF 'RuntimeDirectory=airy' \
+    %{buildroot}%{_unitdir}/boot-tui.service
+grep -qxF 'RuntimeDirectoryMode=0770' \
+    %{buildroot}%{_unitdir}/boot-tui.service
+grep -qxF 'Group=amuser' %{buildroot}%{_unitdir}/boot-tui.service
 ! grep -q '^\[Install\]' %{buildroot}%{_unitdir}/boot-tui.service
 # 输入法守护：套接字目录必须由 systemd 建在 /run/airy，且必须早于选择器与
 # 会话入口——顺序写反的表现是首帧中文输入撞上「socket 还没建好」，从单元
@@ -758,6 +766,12 @@ grep -qxF 'ExecStart=/usr/bin/boot-ime' \
     %{buildroot}%{_unitdir}/boot-ime.service
 grep -qxF 'RuntimeDirectory=airy' \
     %{buildroot}%{_unitdir}/boot-ime.service
+# 共用 /run/airy 的四个单元以不同用户运行，目录与套接字都必须放行属组
+# amuser：目录 0770 让会话入口能在其中 bind，套接字 0660 让同组客户端能
+# 连。mode 若退回 0755/0600，症状是连接 EACCES，单元状态却仍是 active。
+grep -qxF 'RuntimeDirectoryMode=0770' \
+    %{buildroot}%{_unitdir}/boot-ime.service
+grep -qxF 'Group=amuser' %{buildroot}%{_unitdir}/boot-ime.service
 grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
     %{buildroot}%{_unitdir}/boot-ime.service
 grep -qxF 'WantedBy=sysinit.target' \
@@ -771,6 +785,9 @@ grep -qxF 'ExecStart=/usr/bin/asr-gateway' \
     %{buildroot}%{_unitdir}/asr-gateway.service
 grep -qxF 'RuntimeDirectory=airy' \
     %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'RuntimeDirectoryMode=0770' \
+    %{buildroot}%{_unitdir}/asr-gateway.service
+grep -qxF 'Group=amuser' %{buildroot}%{_unitdir}/asr-gateway.service
 grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
     %{buildroot}%{_unitdir}/asr-gateway.service
 grep -qxF 'SupplementaryGroups=audio' \
@@ -789,6 +806,8 @@ grep -qxF 'ExecStart=/usr/bin/airy-tui-exec' \
 grep -qxF 'User=root' %{buildroot}%{_unitdir}/airy-tui-exec.service
 grep -qxF 'Group=amuser' %{buildroot}%{_unitdir}/airy-tui-exec.service
 grep -qxF 'RuntimeDirectory=airy' \
+    %{buildroot}%{_unitdir}/airy-tui-exec.service
+grep -qxF 'RuntimeDirectoryMode=0770' \
     %{buildroot}%{_unitdir}/airy-tui-exec.service
 grep -qxF 'Before=airy-session-choice.service boot-tui.service' \
     %{buildroot}%{_unitdir}/airy-tui-exec.service
