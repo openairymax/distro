@@ -997,10 +997,10 @@ grep -qxF 'disable *' \
 test -s %{buildroot}/usr/lib/airymaxos/boot-set
 ! grep -q "$(printf '\r')" %{buildroot}/usr/lib/airymaxos/boot-set
 ! grep -q "$(printf '\t')" %{buildroot}/usr/lib/airymaxos/boot-set
-! grep -Eqv '^([[:space:]]*(#|$)|[A-Za-z0-9@._-]+\.(service|timer|target|slice|socket|path))$' \
+! grep -Eqv '^([[:space:]]*(#|$)|[A-Za-z0-9@._-]+\.(service|timer|target|slice|socket|path)([[:space:]]+enable)?)$' \
     %{buildroot}/usr/lib/airymaxos/boot-set
 test -z "$(grep -Ev '^[[:space:]]*(#|$)' %{buildroot}/usr/lib/airymaxos/boot-set |
-    sort | uniq -d)"
+    awk '{print $1}' | sort | uniq -d)"
 for unit in airy-rt-bandwidth.service airy-rt-memcap.service \
     airy-rt-memcap.timer airy-power.service airy-power.timer \
     airy-rt-coexist.service airy-rt-coexist.timer airy-disk-mount.service \
@@ -1010,6 +1010,10 @@ for unit in airy-rt-bandwidth.service airy-rt-memcap.service \
     airy-tui-exec.service airy-session-logout.path; do
     grep -qxF "${unit}" %{buildroot}/usr/lib/airymaxos/boot-set || exit 1
 done
+# 占用会话终端的单元在升级重放里只下启用位：立即启动会重置并挂断 tty1，
+# 把正在显示的会话打掉。这一列丢了，升级本身就会变成一次「会话消失」。
+grep -qxF 'airy-session-choice.service enable' \
+    %{buildroot}/usr/lib/airymaxos/boot-set
 # 单元引用的六条入口必须真的落盘：0.0.5 的 session-choice 在 4 秒内以
 # 203/EXEC 失败，正是因为打包清单只核对了单元文本、没有核对二进制。
 # 断言四件事：存在、可执行、是 ELF、不是软链（软链会让架构归属失真）。

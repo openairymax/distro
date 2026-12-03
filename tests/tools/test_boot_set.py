@@ -98,14 +98,19 @@ exit 0
 """
 
 
-def entries():
+def rows():
     out = []
     for line in LIST.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        out.append(line)
+        parts = line.split()
+        out.append((parts[0], parts[1] if len(parts) > 1 else ""))
     return out
+
+
+def entries():
+    return [unit for unit, _ in rows()]
 
 
 def locate(unit):
@@ -128,6 +133,11 @@ class BootSetTest(unittest.TestCase):
         items = entries()
         self.assertTrue(items)
         self.assertEqual(len(items), len(set(items)))
+
+    def test_entries_mode(self):
+        modes = {mode for _, mode in rows()}
+        self.assertLessEqual(modes, {"", "enable"})
+        self.assertIn(("airy-session-choice.service", "enable"), rows())
 
     def test_entries_named(self):
         for unit in entries():
@@ -190,17 +200,17 @@ class BootSetToolTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_tool(self, units, absent="", masked=""):
+    def run_tool(self, units, absent="", masked="", rooted=True):
         self.list.write_text(
             "# comment\n\n" + "".join(f"{u}\n" for u in units),
             encoding="utf-8")
         env = dict(os.environ)
         env.update(PATH=f"{self.bin}:{env['PATH']}", FAKE_LOG=str(self.log),
                    FAKE_ABSENT=absent, FAKE_MASKED=masked)
-        return subprocess.run(
-            ["bash", str(TOOL), f"--file={self.list}",
-             f"--root={self.rootdir}"],
-            capture_output=True, text=True, env=env)
+        args = ["bash", str(TOOL), f"--file={self.list}"]
+        if rooted:
+            args.append(f"--root={self.rootdir}")
+        return subprocess.run(args, capture_output=True, text=True, env=env)
 
     def calls(self):
         return self.log.read_text(encoding="utf-8").splitlines()
@@ -214,6 +224,17 @@ class BootSetToolTest(unittest.TestCase):
             done.stdout.splitlines())
         self.assertIn(f"--root={self.rootdir} enable sshd.service",
                       self.calls())
+
+    def test_enable_mode_skips_start(self):
+        done = self.run_tool(["sshd.service",
+                              "airy-session-choice.service enable"],
+                             rooted=False)
+        self.assertEqual(0, done.returncode, done.stderr)
+        calls = self.calls()
+        self.assertIn("enable --now --no-block sshd.service", calls)
+        self.assertIn("enable airy-session-choice.service", calls)
+        self.assertNotIn("enable --now --no-block airy-session-choice.service",
+                         calls)
 
     def test_absent_is_tolerated(self):
         done = self.run_tool(["lightdm.service"], absent="lightdm.service")
