@@ -15,8 +15,10 @@
 # 一条记录常在数 KB，单行写串口会被 console 按行上限拆断，尾行丢掉前缀
 # 后无法还原；分块后每块远低于该上限，接收端按 rid 重组并可精确定位缺块。
 #
-# 记录不覆盖：采集器对同名 .field 直接拒绝，驱动在生成前先看文件是否
-# 已存在，因此同一次开机重跑幂等。机器身份（os/build/arch/host/终端
+# 记录按「本机 + 本构建」幂等：同名 .field 已存在且 build/host 与本机
+# 当前值一致时跳过；不一致说明是重装或换构建前留下的旧读数，先移入
+# stale/ 保留原文件，再采本轮。用「文件存在」单独做跳过判据会把上一
+# 个构建的取证冒充成本构建的结论。机器身份（os/build/arch/host/终端
 # 尺寸）一律由采集器从本机读取，驱动不声明，也不转述。
 #
 # probe-stale 需要探针给出旧契约。产品镜像里的 airy-probe 是本版实现，
@@ -252,11 +254,44 @@ def collect(case, seen, result, slave, frames):
         emit(ARCH + "-" + case + ".field", fh.read())
 
 
+def field_value(path, key):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith(key + "="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def retire(path, old):
+    dest = os.path.join(OUT, "stale")
+    os.makedirs(dest, exist_ok=True)
+    base = os.path.basename(path) + "." + \
+        re.sub(r"[^A-Za-z0-9._+-]", "_", old or "unknown")
+    target = os.path.join(dest, base)
+    seq = 1
+    while os.path.exists(target):
+        target = os.path.join(dest, base + "." + str(seq))
+        seq += 1
+    os.replace(path, target)
+
+
 def main():
+    stamp = field_value("/etc/airymaxos-build", "BUILD_ID")
+    host = "acceptance-" + ARCH
     for case in CASES:
-        if os.path.exists(os.path.join(OUT, ARCH + "-" + case + ".field")):
-            print("run-field: 已存在记录，跳过 " + case, file=sys.stderr)
-            continue
+        dest = os.path.join(OUT, ARCH + "-" + case + ".field")
+        if os.path.exists(dest):
+            if field_value(dest, "build") == stamp and \
+                    field_value(dest, "host") == host:
+                print("run-field: 本机本构建已有记录，跳过 " + case,
+                      file=sys.stderr)
+                continue
+            retire(dest, field_value(dest, "build"))
+            print("run-field: 旧构建记录移入 stale 后重采 " + case,
+                  file=sys.stderr)
         seen, result, slave, frames = run_case(case)
         collect(case, seen, result, slave, frames)
 
