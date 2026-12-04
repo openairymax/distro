@@ -194,6 +194,35 @@ expect_prefix() { # expect_prefix <实际值> <期望前缀> <字段>
     return 1
 }
 
+run_out() { # run_out <命令...> — 取输出，失败时把诊断送到 stderr
+    local out
+    out=$("$@" 2>&1) || {
+        printf '%s\n' "${out}" >&2
+        return 1
+    }
+    printf '%s\n' "${out}"
+}
+
+want_rc() { # want_rc <期望码> <命令...> — 退出码是入口契约，错一位即判负
+    local want="$1" out rc
+    shift
+    out=$("$@" 2>&1)
+    rc=$?
+    [ "${rc}" -eq "${want}" ] && return 0
+    printf '%s rc=%s (want %s): %s\n' "$1" "${rc}" "${want}" "${out}"
+    return 1
+}
+
+want_ok() { # want_ok <命令...> — 自检入口以 status=ok 落户
+    local out
+    out=$(run_out "$@") || return 1
+    case " ${out} " in
+    *" status=ok "*) return 0 ;;
+    esac
+    printf '%s status!=ok\n' "$1"
+    return 1
+}
+
 retry() { # retry <秒> <命令...> — 等待并发启动的守护进程，超时即失败
     local limit="$1" waited=0
     shift
@@ -1273,56 +1302,23 @@ t15_brand_cfg() {
 # --static --root（只读文件）。obs CLI 以空根触发缺快照路径——token/mem 期望
 # 退出 3，perf 对不存在的报告期望退出 4；有 agent 时数值随负载变化，不进判定。
 t16_obs_tools() {
-    local out tmp rc tool
-    need airy-bench || return 1
-    need airy-observe || return 1
-    need airy-demo || return 1
-    need airy-token || return 1
-    need airy-mem || return 1
-    need airy-perf || return 1
-    out=$(airy-bench --check 2>&1) || {
-        printf '%s\n' "${out}"
-        return 1
-    }
-    case " ${out} " in
-    *" status=ok "*) ;;
-    *)
-        printf 'airy-bench status!=ok\n'
-        return 1
-        ;;
-    esac
-    out=$(airy-demo --check 2>&1) || {
-        printf '%s\n' "${out}"
-        return 1
-    }
-    case " ${out} " in
-    *" status=ok "*) ;;
-    *)
-        printf 'airy-demo status!=ok\n'
-        return 1
-        ;;
-    esac
-    out=$(airy-observe --static --root "${SYSROOT:-/}" 2>&1) || {
-        printf '%s\n' "${out}"
-        return 1
-    }
-    tmp=$(mktemp -d) || return 1
-    for tool in airy-token airy-mem; do
-        out=$("${tool}" --root "${tmp}" top --json 2>&1)
-        rc=$?
-        if [ "${rc}" -ne 3 ]; then
-            printf '%s top rc=%s (want 3): %s\n' "${tool}" "${rc}" "${out}"
-            rm -rf "${tmp}"
-            return 1
-        fi
+    local out tmp tool
+    for tool in airy-bench airy-observe airy-demo airy-token airy-mem airy-perf; do
+        need "${tool}" || return 1
     done
-    out=$(airy-perf report --input "${tmp}/missing.perf.data" 2>&1)
-    rc=$?
-    rm -rf "${tmp}"
-    if [ "${rc}" -ne 4 ]; then
-        printf 'airy-perf report rc=%s (want 4): %s\n' "${rc}" "${out}"
+    want_ok airy-bench --check || return 1
+    want_ok airy-demo --check || return 1
+    out=$(run_out airy-observe --static --root "${SYSROOT:-/}") || return 1
+    tmp=$(mktemp -d) || return 1
+    # 空根目录下取不到观测数据，入口必须以「未取到」退出，而不是报成功：
+    # 退出码错误意味着装机后拿到的是静默空值。
+    if ! want_rc 3 airy-token --root "${tmp}" top --json ||
+        ! want_rc 3 airy-mem --root "${tmp}" top --json ||
+        ! want_rc 4 airy-perf report --input "${tmp}/none.perf.data"; then
+        rm -rf "${tmp}"
         return 1
     fi
+    rm -rf "${tmp}"
     printf 'bench=ok demo=ok observe=ok token=ok mem=ok perf=ok\n'
 }
 
