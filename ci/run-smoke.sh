@@ -213,6 +213,15 @@ want_rc() { # want_rc <期望码> <命令...> — 退出码是入口契约，错
     return 1
 }
 
+want_out() { # want_out <期望> <命令...> — 空输入下的输出也是入口契约
+    local want="$1" out
+    shift
+    out=$(run_out "$@") || return 1
+    [ "${out}" = "${want}" ] && return 0
+    printf '%s output=%s (want %s)\n' "$1" "${out}" "${want}"
+    return 1
+}
+
 want_ok() { # want_ok <命令...> — 自检入口以 status=ok 落户
     local out
     out=$(run_out "$@") || return 1
@@ -1310,10 +1319,11 @@ t16_obs_tools() {
     want_ok airy-demo --check || return 1
     out=$(run_out airy-observe --static --root "${SYSROOT:-/}") || return 1
     tmp=$(mktemp -d) || return 1
-    # 空根目录下取不到观测数据，入口必须以「未取到」退出，而不是报成功：
-    # 退出码错误意味着装机后拿到的是静默空值。
-    if ! want_rc 3 airy-token --root "${tmp}" top --json ||
-        ! want_rc 3 airy-mem --root "${tmp}" top --json ||
+    # 内核按需创建 agents 子树，空根目录就是「还没有 Agent 上报」：入口必须
+    # 返回空集而不是错误，把「未创建」当故障会让首装机器上的观测命令全部失败。
+    # perf 的报告输入不存在仍是错误，退出码 4。
+    if ! want_out '[]' airy-token --root "${tmp}" top --json ||
+        ! want_out '[]' airy-mem --root "${tmp}" top --json ||
         ! want_rc 4 airy-perf report --input "${tmp}/none.perf.data"; then
         rm -rf "${tmp}"
         return 1

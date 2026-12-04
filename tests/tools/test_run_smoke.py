@@ -30,9 +30,33 @@ from pathlib import Path
 
 import fakes
 
+_OBS_BINS = None
+
+
+def obs_bins():
+    """现场编译三个观测 CLI，整进程只编一次：夹具拿走的是真实退出码，
+    不是对同一段断言的重述。"""
+    global _OBS_BINS
+    if _OBS_BINS is not None:
+        return _OBS_BINS
+    out = Path(tempfile.mkdtemp(prefix="airy-obs-"))
+    for name, src in (("airy-token", "token/airy_token.c"),
+                      ("airy-mem", "mem/airy_mem.c"),
+                      ("airy-perf", "perf/airy_perf.c")):
+        subprocess.run(
+            ["cc", "-O0", "-D_GNU_SOURCE", "-I", str(OBS / "common"),
+             "-idirafter", str(UAPI), "-o", str(out / name),
+             str(OBS / src), str(OBS / "common" / "obs_view.c")],
+            check=True, capture_output=True)
+    _OBS_BINS = out
+    return out
+
+
 SCRIPT = Path(__file__).resolve().parents[2] / "ci" / "run-smoke.sh"
 DESKTOP = Path(__file__).resolve().parents[2] / "desktop"
 SERVICES = Path(__file__).resolve().parents[3] / "system" / "services"
+OBS = Path(__file__).resolve().parents[3] / "system" / "obs"
+UAPI = Path(__file__).resolve().parents[3] / "kernel" / "include" / "uapi"
 DISPLAY_MODE = DESKTOP / "display_mode.sh"
 FLAT = Path(__file__).resolve().parents[2] / "firmware" / "fw-flat.sh"
 BASH = shutil.which("bash") or "/bin/bash"
@@ -687,7 +711,9 @@ class RunSmokeTest(unittest.TestCase):
 
     def contest(self, omit=()):
         """把真实的 airy-bench / airy-observe / airy-demo 放进 PATH：T16 判定
-        的是这三个脚本自身的行为，用伪实现会掩盖自检逻辑的回归。"""
+        的是这三个脚本自身的行为，用伪实现会掩盖自检逻辑的回归。三个观测
+        CLI 是同一判据的入口，同样用真实实现——T16 取的是它们对空视图的
+        退出码，伪脚本只会把断言抄一遍。"""
         for name, src in (("airy-bench", "airy_bench.py"),
                           ("airy-observe", "airy_observe.sh"),
                           ("airy-demo", "airy_demo.py")):
@@ -696,6 +722,19 @@ class RunSmokeTest(unittest.TestCase):
             dest = self.bin / name
             shutil.copy2(DESKTOP / src, dest)
             dest.chmod(0o755)
+        built = obs_bins()
+        for name in ("airy-token", "airy-mem", "airy-perf"):
+            if name in omit:
+                continue
+            dest = self.bin / name
+            shutil.copy2(built / name, dest)
+            dest.chmod(0o755)
+        # PATH 沙箱只放被判定对象；mktemp 是 T16 用来造空根的系统命令，照实转发。
+        real = shutil.which("mktemp")
+        self.assertIsNotNone(real, "缺少 mktemp，无法构造空观测根")
+        shim = self.bin / "mktemp"
+        shim.write_text(f'#!/bin/sh\nexec {real} "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
 
     def run_script(self, *args, **extra):
         env = {
@@ -1868,7 +1907,8 @@ class RunSmokeTest(unittest.TestCase):
         self.tools()
         res = self.run_smoke()
         self.assertIn("ok 16 - T16 observer tools selfcheck", res.stdout)
-        self.assertIn("bench=ok demo=ok observe=ok", res.stdout)
+        self.assertIn("bench=ok demo=ok observe=ok token=ok mem=ok perf=ok",
+                      res.stdout)
         for num in (19, 20, 21):
             self.assertTrue(self.tap(res, num).startswith("ok"), res.stdout)
 
