@@ -18,7 +18,7 @@
 #
 # 格式：一行一个单元名，`#` 起始为注释，空行忽略；第二列可写 enable，
 # 表示只下启用位、不在升级重放里立即启动。上游单元（lightdm、bluetooth、
-# NetworkManager、chronyd、firewalld、sshd）与本项目单元混排，消费者不
+# NetworkManager、chronyd、firewalld、sshd、kdump）与本项目单元混排，消费者不
 # 区分来源，默认一律 enable 并启动；升级路径重复启用是幂等的。
 #
 # 第二列为 enable 的只有占用会话终端的单元：升级发生在已经跑着会话的机器
@@ -133,6 +133,12 @@ airymax-backup.timer
 # 于是首启的静音被固化成 asound.state 与 PulseAudio 的 0%/muted。不启用时症状
 # 是"开箱没声音"，从任何服务状态都看不出来，且跨重启自愈不了。
 airymax-audio-init.service
+
+# 崩溃取证：pstore 无可用后端（`PSTORE_RAM=m` 无实例、EFI 后端被禁、无 ERST），
+# 串口四路 `uart:unknown` 且无 SPCR，kdump 是唯一能留下崩溃现场的通道。不启用时
+# 症状是「静默」：崩溃后既没有 /var/crash 记录，也没有任何服务状态能说明缺席，
+# 现场只能从零复盘。crashkernel=512M 已由 grub 参数常驻，本项只补开机启用位。
+kdump.service
 
 # 上游单元：被兜底 preset 关掉后，症状是「蓝牙不可用」「音频爆音」这类
 # 功能不好用，而不是启动失败。

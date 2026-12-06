@@ -46,6 +46,7 @@ UPSTREAM = {
     "chronyd.service",
     "firewalld.service",
     "sshd.service",
+    "kdump.service",
 }
 
 # 本包交付的治理单元：删掉任何一项都意味着对应治理装完即静默缺席。
