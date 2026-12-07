@@ -111,13 +111,13 @@ timeout 200
 
 label 0
   menu label ^Install {PRODUCT}
-  append inst.ks=hd:LABEL=AIRYMAXOS:/ks.cfg inst.stage2=hd:LABEL=AIRYMAXOS quiet console=tty0 console=ttyS0,115200
+  append inst.ks=hd:LABEL=AIRYMAXOS:/ks.cfg inst.stage2=hd:LABEL=AIRYMAXOS quiet console=ttyS0,115200 console=tty0
 label 1
   menu label Test this media & install {PRODUCT}
-  append inst.ks=hd:LABEL=AIRYMAXOS:/ks.cfg inst.stage2=hd:LABEL=AIRYMAXOS rd.live.check quiet console=tty0 console=ttyS0,115200
+  append inst.ks=hd:LABEL=AIRYMAXOS:/ks.cfg inst.stage2=hd:LABEL=AIRYMAXOS rd.live.check quiet console=ttyS0,115200 console=tty0
 label 2
   menu label ^Troubleshooting -->
-  append inst.stage2=hd:LABEL=AIRYMAXOS rd.debug console=tty0 console=ttyS0,115200
+  append inst.stage2=hd:LABEL=AIRYMAXOS rd.debug console=ttyS0,115200 console=tty0
 """
 
 TREEINFO = """\
@@ -243,8 +243,8 @@ class CfgBrandTest(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertEqual(text.count("console=ttyS0,115200"), 3)
         self.assertIn("inst.stage2=hd:LABEL=AIRYMAXOS quiet "
-                      "console=tty0 console=ttyS0,115200", text)
-        self.assertIn("append -> console=tty0 console=ttyS0,115200",
+                      "console=ttyS0,115200 console=tty0", text)
+        self.assertIn("append -> console=ttyS0,115200 console=tty0",
                       res.stderr)
 
     def test_isolinux_serial_idempotent(self):

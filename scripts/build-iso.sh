@@ -86,7 +86,7 @@ usage()
   --variant NAME     介质自述的产品变体（.treeinfo 的 variant），缺省沿用
                      底座原值；工作站剖面传 Workstation
   --kargs TEXT       追加到安装内核命令行的参数，缺省按架构派生
-                     "console=tty0 console=<串口>,115200 inst.lang=en_US.UTF-8"
+                     "console=<串口>,115200 console=tty0 inst.lang=en_US.UTF-8"
                      （x86_64 的串口是 ttyS0，aarch64 是 ttyAMA0）；
                      传空串则不追加
   --add PATH         额外加入 ISO 的文件或目录，可重复
@@ -142,6 +142,14 @@ check_arch()
 # release 配方里也有一份（airy_serial 宏，管已装系统的 BLS 与 grub），
 # 两处是同一条事实在不同的执行面上：前者只在安装期存在，后者只在装机后
 # 存在，没有同时生效的路径，也就不存在漂移。
+#
+# 顺序是语义：内核把 /dev/console 路由到命令行里最后一个 console=，tty0
+# 必须写在末位。串口在前保证内核与 systemd 的阶段日志仍写两路（printk
+# 向所有已注册控制台广播），无头验收因此照旧能从 ttyS0 读到启动进度；
+# tty0 在末让安装器的 /dev/console 落在本地屏幕，无串口的整机（285H）
+# 不会在引导后黑屏，systemd-vconsole-setup 也能正常锁定 /dev/console。
+# 装机完成标记由 kickstart 的验收段直接写 /dev/ttyS0，不依赖 /dev/console
+# 的归属，故换序不改变安装腿的完成判读。
 default_kargs()
 {
     [ "$KARGS_SET" -eq 0 ] || return 0
@@ -149,7 +157,7 @@ default_kargs()
     if [ "$ARCH" = aarch64 ]; then
         serial=ttyAMA0
     fi
-    KARGS="console=tty0 console=${serial},115200 inst.lang=en_US.UTF-8"
+    KARGS="console=${serial},115200 console=tty0 inst.lang=en_US.UTF-8"
 }
 
 base_ver()

@@ -23,6 +23,12 @@
 # 41090215913：run-bios-1/install.log 全程 0 字节，门禁只能等到超时）。
 # 两条固件腿必须给出同样的可观测性，否则 BIOS 装机现场卡住时无从定位。
 #
+# 顺序是语义：内核把 /dev/console 路由到最后一个 console=，故串口在前、
+# tty0 在末。串口仍收内核与 systemd 的阶段日志（printk 向所有已注册控制台
+# 广播），无头验收照旧可读；tty0 在末让安装器的 /dev/console 落在本地屏幕，
+# 无串口的整机不会在引导后黑屏，systemd-vconsole-setup 也能锁定 /dev/console。
+# 装机完成标记由 kickstart 验收段直接写 /dev/ttyS0，不受 /dev/console 影响。
+#
 # 底座菜单还有四处漏改：Troubleshooting 子菜单内缩进的条目、热键符 ^ 居中
 # 的 "Test this ^media & install ..."、BIOS 菜单横幅与帮助正文里的产品名，
 # 以及挂在 check 条目上的 menu default 标记——BIOS 因此先把整份介质校验
@@ -82,9 +88,9 @@ APPEND_RE = re.compile(r"^\s*append\s")
 # ttyAMA0。装机验收只从串口读进度，补错名字等于整条腿静默。
 SERIAL = {
     "x86_64": (re.compile(r"console=ttyS0"),
-               "console=tty0 console=ttyS0,115200"),
+               "console=ttyS0,115200 console=tty0"),
     "aarch64": (re.compile(r"console=ttyAMA0"),
-                "console=tty0 console=ttyAMA0,115200"),
+                "console=ttyAMA0,115200 console=tty0"),
 }
 ARCH = "x86_64"
 # 引导菜单的无人值守等待秒数。底座 60 秒：装机现场从插盘到进安装器先空等
