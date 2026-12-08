@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
+# ===========================================================================
+# com.ukui.search.qt.systemdbus — 系统总线服务声明（/usr/local 覆盖件）
+#
+# 安装名 com.ukui.search.qt.systemdbus.service，落在
+# /usr/local/share/dbus-1/system-services/。dbus-daemon 同时扫描 /usr/local
+# 与 /usr 两处 system-services 目录，/usr/local 的同名声明优先（285H 探针
+# 实测，ReloadConfig 后生效），因此不需要改动上游包持有的
+# /usr/share/dbus-1/system-services/ 同名文件。
+#
+# 与上游声明的唯一差别是多出 SystemdService=：dbus-daemon 在
+# --systemd-activation 下据此把激活交给 systemd，由
+# airymax-ukui-search-systemdbus.service 提供带 /usr/sbin 的 PATH（HW-07
+# 的 sysctl 找不到命令）。Exec/User 与上游逐字一致，激活身份不变。
+# ===========================================================================
+[D-BUS Service]
+Name=com.ukui.search.qt.systemdbus
+Exec=/usr/bin/ukui-search-systemdbus
+User=root
+SystemdService=airymax-ukui-search-systemdbus.service

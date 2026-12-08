@@ -49,6 +49,11 @@ ASSETS = (
      "%{_unitdir}/airymax-desktop-ready.service"),
     ("desktop/airymax-net-ready.service",
      "%{_unitdir}/airymax-net-ready.service"),
+    ("desktop/airymax-ukui-search-systemdbus.service",
+     "%{_unitdir}/airymax-ukui-search-systemdbus.service"),
+    ("desktop/ukui-search-systemdbus.dbus",
+     "/usr/local/share/dbus-1/system-services/"
+     "com.ukui.search.qt.systemdbus.service"),
     ("desktop/net_ready.sh",
      "/usr/lib/airymaxos/desktop/net_ready.sh"),
     ("desktop/desktop_ready.sh",

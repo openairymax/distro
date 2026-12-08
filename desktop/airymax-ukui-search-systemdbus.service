@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
+# ===========================================================================
+# airymax-ukui-search-systemdbus — UKUI 搜索系统总线后端的 systemd 启动单元
+#
+# 上游 com.ukui.search.qt.systemdbus.service 由 dbus-daemon 直接 fork，
+# Exec 是 /usr/bin/ukui-search-systemdbus。该脚本以内联 sh 调用
+# `sysctl -w fs.inotify.max_user_instances=...`，但经
+# dbus-daemon-launch-helper 激活时环境被清空：/proc/<pid>/environ 只剩
+# DBUS_STARTER_ADDRESS 与 DBUS_STARTER_BUS_TYPE，sh 的缺省 PATH 不含
+# /usr/sbin，于是 sysctl 报 `sh: line 1: sysctl: command not found`
+# （285H 实机，HW-07）。机器本身已装 procps-ng，/usr/sbin/sysctl 存在。
+#
+# 修复不改上游包、不加镜像 shim：把激活转给 systemd（D-Bus 服务文件带
+# SystemdService= 键），由本单元显式给出完整 PATH。Type=dbus 让启动结果
+# 与总线名获取绑定，脚本提前退出会在 systemd 侧记为失败而不是挂住调用方。
+#
+# 不设 [Install]：这是按需激活的后端，不在任何 target 下常驻。
+# ===========================================================================
+[Unit]
+Description=UKUI Search system bus backend (systemd activation, PATH includes /usr/sbin)
+Documentation=man:dbus-daemon(1)
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=dbus
+BusName=com.ukui.search.qt.systemdbus
+User=root
+ExecStart=/usr/bin/ukui-search-systemdbus
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin

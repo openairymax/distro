@@ -157,6 +157,8 @@ Source55:       airy-session.conf
 Source56:       50-airy-session-switch.rules
 Source57:       75-airymax-power-tray.sh
 Source58:       62-airymax-compose.sh
+Source59:       airymax-ukui-search-systemdbus.service
+Source60:       ukui-search-systemdbus.dbus
 
 Provides:       system-release
 Provides:       system-release(releasever)
@@ -260,6 +262,21 @@ install -m 0644 %{SOURCE44} \
     %{buildroot}%{_unitdir}/airymax-audio-init.service
 install -m 0644 %{SOURCE53} \
     %{buildroot}%{_unitdir}/airymax-net-ready.service
+
+# HW-07：ukui-search 的系统总线后端由 dbus-daemon-launch-helper 直接激活，
+# helper 清空环境后 sh 的缺省 PATH 不含 /usr/sbin，脚本内联的
+# `sysctl -w fs.inotify.max_user_instances=...` 报 command not found
+# （285H 实机；机器已装 procps-ng）。修复不改上游包、不加镜像 shim：把激活
+# 转给 systemd（D-Bus 声明带 SystemdService=），由单元显式给出完整 PATH。
+# 声明落 /usr/local/share/dbus-1/system-services：dbus-daemon 同时扫描该目录
+# 与 /usr/share 下的同名文件，前者优先（285H 探针实测，ReloadConfig 后生效），
+# 因此不必改写上游包持有的文件。
+install -m 0644 %{SOURCE59} \
+    %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service
+install -d -m 0755 %{buildroot}/usr/local/share/dbus-1
+install -d -m 0755 %{buildroot}/usr/local/share/dbus-1/system-services
+install -m 0644 %{SOURCE60} \
+    %{buildroot}/usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service
 
 install -d -m 0755 %{buildroot}/usr/lib/airymaxos/desktop
 install -m 0755 %{SOURCE14} \
@@ -604,6 +621,26 @@ grep -qxF 'WantedBy=graphical.target' \
     %{buildroot}%{_unitdir}/airymax-net-ready.service
 bash -n %{buildroot}/usr/lib/airymaxos/desktop/net_ready.sh
 test -x %{buildroot}/usr/lib/airymaxos/desktop/net_ready.sh
+# HW-07：D-Bus 声明必须把激活交给 systemd，单元必须是 Type=dbus 且带完整
+# PATH。任何一处退回都会让 sysctl 再次找不到命令，而症状只出现在
+# ukui-search 的日志里，装机后不易归因，故在构建期钉死。
+grep -qxF 'Name=com.ukui.search.qt.systemdbus' \
+    %{buildroot}/usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service
+grep -qxF 'Exec=/usr/bin/ukui-search-systemdbus' \
+    %{buildroot}/usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service
+grep -qxF 'SystemdService=airymax-ukui-search-systemdbus.service' \
+    %{buildroot}/usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service
+grep -qxF 'Type=dbus' \
+    %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service
+grep -qxF 'BusName=com.ukui.search.qt.systemdbus' \
+    %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service
+grep -qxF 'ExecStart=/usr/bin/ukui-search-systemdbus' \
+    %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service
+grep -qxF 'Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin' \
+    %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service
+# 按需激活的后端不得挂到 target 下常驻。
+test "$(grep -cF '[Install]' \
+    %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service)" -eq 0
 # 会话目录是四个调用方共用的唯一入口；判据读不到它时必须回落到同一路径，
 # 因此这里断言的是「值与判据里的缺省一致」，不是任意一个非空值。
 grep -qxF 'AIRY_SESSION_DIR=/run/airymaxos/session' \
@@ -1006,6 +1043,11 @@ fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || :
+    # HW-07 的声明落在 /usr/local/share/dbus-1，运行中的 dbus-daemon 只在
+    # 启动或 ReloadConfig 时扫描该目录；升级不重载会继续按旧声明直接 fork，
+    # 症状与修复前相同。新装时 chroot 内无 /run/systemd/system，首次启动
+    # 自然读取，因此与本段同一条件。
+    systemctl reload dbus.service >/dev/null 2>&1 || :
 fi
 
 %files
@@ -1056,6 +1098,10 @@ fi
 %{_unitdir}/airymax-desktop-ready.service
 %{_unitdir}/airymax-audio-init.service
 %{_unitdir}/airymax-net-ready.service
+%{_unitdir}/airymax-ukui-search-systemdbus.service
+%dir /usr/local/share/dbus-1
+%dir /usr/local/share/dbus-1/system-services
+/usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service
 /usr/lib/airymaxos/desktop/desktop_ready.sh
 /usr/lib/airymaxos/desktop/net_ready.sh
 /usr/lib/airymaxos/desktop/audio_init.sh

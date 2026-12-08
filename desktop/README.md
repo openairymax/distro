@@ -389,6 +389,12 @@ multi-user.target，不会触发该单元；workstation kickstart 显式 enable�
   `release/wallpapers/*.jpg` 安装到 `/usr/share/backgrounds/airymaxos/`
 - `glib-2.0/schemas/99-airymaxos-default.gschema.override` →
   `/usr/share/glib-2.0/schemas/`
+- `airymax-ukui-search-systemdbus.service` → `/usr/lib/systemd/system/`
+  （按需激活的 UKUI 搜索系统总线后端，PATH 显式含 `/usr/sbin`）
+- `ukui-search-systemdbus.dbus` →
+  `/usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service`
+  （覆盖上游同名声明并加 `SystemdService=`，把激活转交上一个单元：helper
+  清空环境后 `sysctl` 报 command not found，见文件头）
 
 回归测试：`tests/tools/test_desktop.py` 校验源文件与配方、运行时路径三者
 一致，并防止已证伪的旧机制（profile.d、gnome-background-properties、
