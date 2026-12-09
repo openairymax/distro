@@ -139,7 +139,7 @@ Source37:       airymax-update-notify.desktop
 Source38:       network-wired-signal-excellent-symbolic.svg
 Source39:       network-wireless-signal-excellent-error-symbolic.svg
 Source40:       network-wireless-signal-low-secure-symbolic.svg
-Source41:       50-airymax-no-qpa-theme.conf
+Source41:       50-airymax-user-qt.conf
 Source42:       90-airymax-touchpad.conf
 Source43:       airymax-panel.conf
 Source44:       airymax-audio-init.service
@@ -446,11 +446,11 @@ install -m 0644 %{SOURCE12} \
 # 不存在的 QApplication 调用 setFont 并崩溃（285H 复现 3/3：kglobalaccel5
 # 每次 `dconf update` 一次 SIGSEGV，kscreen_backend_launcher 同样失败）。
 # 同一份内容装进两个单元的 drop-in 目录，不改插件、不改会话；理由与
-# 0.0.5 的收尾口径见 desktop/50-airymax-no-qpa-theme.conf 文件头。
+# 0.0.5 的收尾口径见 desktop/50-airymax-user-qt.conf 文件头。
 for airy_unit in plasma-kglobalaccel.service plasma-kscreen.service; do
     install -d -m 0755 "%{buildroot}%{_sysconfdir}/systemd/user/${airy_unit}.d"
     install -m 0644 %{SOURCE41} \
-        "%{buildroot}%{_sysconfdir}/systemd/user/${airy_unit}.d/50-airymax-no-qpa-theme.conf"
+        "%{buildroot}%{_sysconfdir}/systemd/user/${airy_unit}.d/50-airymax-user-qt.conf"
 done
 
 # 启动日志默认只活在当前一轮：openEuler 不预建 /var/log/journal，
@@ -946,12 +946,13 @@ grep -qxF 'Slice=airymax-desktop.slice' \
 # 才被写入的变量，只能在单元自身的环境里摘除），且两处内容必须逐字相等，
 # 否则「改了一个单元忘了另一个」只会在实机上表现为偶发崩溃。
 for airy_unit in plasma-kglobalaccel.service plasma-kscreen.service; do
-    airy_drop=%{buildroot}%{_sysconfdir}/systemd/user/${airy_unit}.d/50-airymax-no-qpa-theme.conf
+    airy_drop=%{buildroot}%{_sysconfdir}/systemd/user/${airy_unit}.d/50-airymax-user-qt.conf
     grep -qxF '[Service]' "${airy_drop}"
     grep -qxF 'UnsetEnvironment=QT_QPA_PLATFORMTHEME' "${airy_drop}"
+    grep -qxF 'TimeoutStartSec=30' "${airy_drop}"
 done
-cmp %{buildroot}%{_sysconfdir}/systemd/user/plasma-kglobalaccel.service.d/50-airymax-no-qpa-theme.conf \
-    %{buildroot}%{_sysconfdir}/systemd/user/plasma-kscreen.service.d/50-airymax-no-qpa-theme.conf
+cmp %{buildroot}%{_sysconfdir}/systemd/user/plasma-kglobalaccel.service.d/50-airymax-user-qt.conf \
+    %{buildroot}%{_sysconfdir}/systemd/user/plasma-kscreen.service.d/50-airymax-user-qt.conf
 # 日志留存：取值写错不会让构建失败，只会在重启后表现为「没有上一次启动」，
 # 因此断言的是生效行本身而不是文件存在。
 grep -qxF '[Journal]' \
@@ -1090,8 +1091,8 @@ fi
 %{_datadir}/applications/airy-pkg-install.desktop
 %{_datadir}/mime/packages/airymaxos-deb.xml
 %config(noreplace) %{_sysconfdir}/systemd/system/user@.service.d/50-airymax-desktop.conf
-%config(noreplace) %{_sysconfdir}/systemd/user/plasma-kglobalaccel.service.d/50-airymax-no-qpa-theme.conf
-%config(noreplace) %{_sysconfdir}/systemd/user/plasma-kscreen.service.d/50-airymax-no-qpa-theme.conf
+%config(noreplace) %{_sysconfdir}/systemd/user/plasma-kglobalaccel.service.d/50-airymax-user-qt.conf
+%config(noreplace) %{_sysconfdir}/systemd/user/plasma-kscreen.service.d/50-airymax-user-qt.conf
 %config(noreplace) %{_sysconfdir}/systemd/journald.conf.d/50-airymax-journald.conf
 %config(noreplace) %{_sysconfdir}/airymaxos/session.conf
 %{_unitdir}/airymax-desktop.slice
