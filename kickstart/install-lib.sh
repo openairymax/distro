@@ -5,10 +5,19 @@
 # install-lib.sh — 安装期打印、阶段与失败标记（被 kickstart 嵌入）
 #
 # anaconda 把脚本段的标准输出收进 --log 指定的文件，串口上一片空白；无头
-# 验收只读串口，因此每一行结论都必须单独再写一次可用控制台。内核按
-# console= 的注册顺序把 /dev/console 路由到最后一个可用控制台：x86_64 为
-# ttyS0，aarch64 为 ttyAMA0。AIRY_CONSOLE 是测试注入点，指向临时文件即可
-# 在不碰真实 /dev 的机器上驱动全部行为。
+# 验收只读串口，因此每一行结论都必须单独再写一次串口设备节点。串口设备名
+# 随架构派生：x86_64 的 8250 是 ttyS0，aarch64 的 PL011 是 ttyAMA0。
+#
+# 不能只写 /dev/console：它的落点是命令行里最后一个 console=，本产品为
+# console=<串口>,115200 console=tty0，末位是本地屏，于是写进 /dev/console
+# 的每一行都停在 tty0 上，无头验收一条都读不到（run 48243448192 三条装机
+# 腿的 STEP 行与完成标记全部缺失，串口只剩内核广播）。串口节点不经 console
+# 层，恒为首选；只有命令行末位不是该串口时，才再补一份到 /dev/console 供
+# 本地屏阅读。判据与开机侧 system/scripts/con.sh 相同，两个执行面各持一份
+# 实现：安装段跑在 anaconda 环境与目标根 chroot 里，读不到 system 仓的脚本。
+#
+# AIRY_CONSOLE 是测试注入点，指向临时文件即可在不碰真实 /dev 的机器上驱动
+# 全部行为；AIRY_SERIAL / AIRY_ACTIVE / AIRY_UI 三个注入点供通道判定回归用。
 #
 # 阶段行带序号：装机卡住时串口最后一行就是正在执行的阶段（n/m <name>），
 # 不必复现就能判断停在哪一段。失败行同时带 reason= 与 step=：reason 说明
@@ -39,19 +48,33 @@
 AIRY_STEP=
 AIRY_TAG=INSTALL
 
+# 串口设备与本地屏落点只在这里派生一次。设备名按架构取，不看设备类型：
+# aarch64 上没有 8250，写死 ttyS0 会把通道判定永远落到「不可写」。
+airy_ser=ttyS0
+if [ "$(uname -m)" = aarch64 ]; then
+    airy_ser=ttyAMA0
+fi
+readonly AIRY_SER="${AIRY_SERIAL:-/dev/${airy_ser}}"
+readonly AIRY_ACT="${AIRY_ACTIVE:-/sys/class/tty/console/active}"
+readonly AIRY_UI="${AIRY_UI:-/dev/console}"
+
 # airy_beat <text> — 只写可用控制台。心跳走这条通道：写进标准输出会被
 # %post 的 --log 收走，随后又被逐行回放抄一遍，同一行于是在串口上出现
 # 两次，第二次还带着回放前缀。
 airy_beat()
 {
-    local dev
+    local last=
 
-    for dev in ${AIRY_CONSOLE:-/dev/console /dev/ttyS0 /dev/ttyAMA0}; do
-        if [ -w "${dev}" ] && printf '%s\n' "$*" >"${dev}" 2>/dev/null
-        then
-            break
-        fi
-    done
+    if [ -n "${AIRY_CONSOLE:-}" ]; then
+        printf '%s\n' "$*" >"${AIRY_CONSOLE}" 2>/dev/null || :
+        return 0
+    fi
+    if [ -w "${AIRY_SER}" ]; then
+        printf '%s\n' "$*" >"${AIRY_SER}" 2>/dev/null || :
+        last="$(tr ' ' '\n' <"${AIRY_ACT}" 2>/dev/null | sed -n '$p')" || last=''
+        [ "${last}" = "${AIRY_SER##*/}" ] && return 0
+    fi
+    printf '%s\n' "$*" >"${AIRY_UI}" 2>/dev/null || :
     return 0
 }
 

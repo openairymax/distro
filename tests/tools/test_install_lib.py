@@ -129,5 +129,57 @@ class InstallLibTest(unittest.TestCase):
         self.assertEqual(res.stdout, "hi\nrc=0\n")
 
 
+class InstallChannelTest(unittest.TestCase):
+    """通道判定：串口优先，/dev/console 只在落点不是该串口时补写。
+
+    产品命令行是 console=<串口> console=tty0，/dev/console 归本地屏；只写
+    /dev/console 会让无头验收的 install.log 读不到阶段行与完成标记（run
+    48243448192 三条装机腿即此形态）。三个注入点分别顶替串口设备、活动
+    控制台表与本地屏，判定逻辑与真实 /dev 无关。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.ser = self.dir / "ser"
+        self.ui = self.dir / "ui"
+        self.act = self.dir / "active"
+        self.ser.write_text("", encoding="utf-8")
+        self.ui.write_text("", encoding="utf-8")
+        self.env = {"PATH": os.environ.get("PATH", ""),
+                    "AIRY_SERIAL": str(self.ser),
+                    "AIRY_ACTIVE": str(self.act),
+                    "AIRY_UI": str(self.ui)}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def sh(self, snippet):
+        return subprocess.run([BASH, "-c", 'set -eu\n. "$1"\n' + snippet,
+                               "bash", str(LIB)], env=self.env, text=True,
+                              capture_output=True)
+
+    def test_vt_last_mirrors_to_screen(self):
+        self.act.write_text("ser tty0\n", encoding="utf-8")
+        res = self.sh('airy_beat "step 3"')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.ser.read_text(encoding="utf-8"), "step 3\n")
+        self.assertEqual(self.ui.read_text(encoding="utf-8"), "step 3\n")
+
+    def test_serial_last_skips_screen(self):
+        self.act.write_text("tty0 ser\n", encoding="utf-8")
+        res = self.sh('airy_beat "step 4"')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.ser.read_text(encoding="utf-8"), "step 4\n")
+        self.assertEqual(self.ui.read_text(encoding="utf-8"), "")
+
+    def test_missing_serial_falls_back_to_screen(self):
+        self.act.write_text("tty0\n", encoding="utf-8")
+        self.env["AIRY_SERIAL"] = str(self.dir / "absent")
+        res = self.sh('airy_beat "step 5"')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.ui.read_text(encoding="utf-8"), "step 5\n")
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())

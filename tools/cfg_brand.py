@@ -27,7 +27,8 @@
 # tty0 在末。串口仍收内核与 systemd 的阶段日志（printk 向所有已注册控制台
 # 广播），无头验收照旧可读；tty0 在末让安装器的 /dev/console 落在本地屏幕，
 # 无串口的整机不会在引导后黑屏，systemd-vconsole-setup 也能锁定 /dev/console。
-# 装机完成标记由 kickstart 验收段直接写 /dev/ttyS0，不受 /dev/console 影响。
+# 装机诊断行由 kickstart 的 install-lib.sh 先写串口设备节点、必要时再补一份
+# /dev/console，与 /dev/console 的落点无关。
 #
 # 底座菜单还有四处漏改：Troubleshooting 子菜单内缩进的条目、热键符 ^ 居中
 # 的 "Test this ^media & install ..."、BIOS 菜单横幅与帮助正文里的产品名，
