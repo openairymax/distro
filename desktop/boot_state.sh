@@ -152,3 +152,20 @@ boot_health()
     printf '%s\n' "${shown}" | unit_evidence
     return 1
 }
+
+# 会话就绪锚点：验收镜像的冒烟与取证驱动都由会话自启拉起，而报告单元
+# 与图形目标并行启动。以单元起算的等待窗口在慢速虚拟机上会先于会话耗尽
+# （aarch64 TCG 实测开机 590s 才建立会话，240s 的取证窗口在 380s 就退出，
+# 串口因此没有任何字段行）。等待必须按会话建立时刻重新起算，才与驱动的
+# 实际启动对齐。会话迟迟不出现时由调用方落结论，这里只回答在不在。
+sess_wait()
+{
+    local user="$1" cap="${2:-300}" waited=0
+    while :; do
+        [ "$(loginctl show-user "${user}" -p State --value 2>/dev/null)" = active ] &&
+            return 0
+        [ "${waited}" -ge "${cap}" ] && return 1
+        sleep 2
+        waited=$((waited + 2))
+    done
+}

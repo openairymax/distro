@@ -19,9 +19,10 @@ Type=oneshot
 ExecStart=/usr/lib/airymaxos/ci/airymax-field-report.sh
 StandardOutput=journal
 StandardError=journal
-# 脚本内部轮询上限 aarch64 240s、其余 120s；本单元留余量，保证脚本先
-# 自行收尾而不是被 systemd 强制终止。
-TimeoutStartSec=720
+# 脚本内部两段等待：会话建立（aarch64 1200s、其余 300s）加驱动完成
+# （aarch64 720s、其余 240s）。本单元按两段之和留 60s 余量，保证脚本
+# 先自行收尾而不是被 systemd 强制终止。
+TimeoutStartSec=1980
 
 [Install]
 WantedBy=graphical.target

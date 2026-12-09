@@ -9,7 +9,7 @@
 # 登录的图形会话，CI 宿主机没有该环境；这里用 PATH 沙箱提供伪
 # systemd-analyze/systemctl/journalctl，用 TAP 文件与环境变量控制输入，
 # 逐项验证「先转发、后结论」的顺序、前缀原文不改写、取证行数有界，以及
-# 五种结论路径的退出码。
+# 六种结论路径（pass/degraded/tap/timeout/no-session/boot-state）的退出码。
 #
 # Author: Liren Wang <wangliren@spharx.cn>
 # Version: 0.0.5
@@ -76,6 +76,7 @@ class SmokeReportTest(unittest.TestCase):
             "PATH": str(self.bin),
             "AIRYMAX_SMOKE_TAP": str(self.tap),
             "AIRYMAX_SMOKE_WAIT": "0",
+            "AIRYMAX_SESSION_WAIT": "0",
             "AIRYMAX_BOOT_ID_FILE": str(self.boot),
             "AIRYMAX_BOOT_STATE": str(BOOT_STATE),
             "AIRYMAX_CON_LIB": str(CON),
@@ -221,6 +222,16 @@ class SmokeReportTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertEqual(self.lines(res, "AIRYMAX-SMOKE-FAIL"),
                          [f"AIRYMAX-SMOKE-FAIL reason=timeout tap={self.tap}"])
+
+    def test_session_absent_fails_fast(self):
+        # runner 由会话自启拉起；会话始终不出现时，TAP 无论新旧都不可能是
+        # 本轮证据。结论直接点名 no-session，宿主无需等满 TAP 轮询窗口。
+        res = self.report(FAKE_USER_STATE="absent")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self.lines(res, "AIRYMAX-SMOKE-FAIL"),
+                         [f"AIRYMAX-SMOKE-FAIL reason=no-session "
+                          f"tap={self.tap}"])
+        self.assertEqual(self.lines(res, "AIRYMAX-TAP|"), [])
 
     def test_health_reported(self):
         res = self.report()

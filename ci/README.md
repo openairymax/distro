@@ -130,11 +130,23 @@ ci/run-image-ci.sh --out /out --iso-base /path/netinst.iso \
 关键链只在此处采集：验收安装 `%post` 已 mask `airymax-desktop-ready.service`，
 同一观测点不设第二个判定者，`osaccrt_bootchain` 据此对账 `boot.service`。
 
+`airymax-field-report.service` 在冒烟报告单元之前运行：等待会话内
+`run-field.sh` 以同一 `boot_id` 写出 `done`，把 `stream` 原文以
+`AIRYMAX-FIELD|` 前缀转发到串口后才退出。两者共用会话锚点与两个等待段，
+顺序保证字段取证先于 `AIRYMAX-SMOKE-PASS` 落盘——宿主机命中通过标记即
+停止虚拟机，晚于结论的取证不再有机会出现。驱动缺失或超时不判本单元失败，
+只记一行 `AIRYMAX-FIELD-REPORT reason=...`，由宿主侧 `field-extract
+--require` 判负，避免两个判定者给出互相矛盾的结论。
+
 判定要求 TAP 计划末项与 `ok` 条数一致（当前 `1..31`）、无
-`not ok`/`Bail out!`/`# SKIP`、`# summary` 的 `fail=0`。会话内 runner 上限 900s，
-report 轮询上限 1020s，单元 `TimeoutStartSec=1080`（三者必须保持
-`LIMIT < WAIT < unit` 的次序：任一环放宽都要同步其外环）；探针不设单项上限，
-runner 为每项输出 `# probe <n> start/done` 并记录耗时，卡住时 TAP 末行即卡点；
+`not ok`/`Bail out!`/`# SKIP`、`# summary` 的 `fail=0`。报告单元与图形目标
+并行启动，而 runner 由会话自启拉起，轮询分两段：先等 `amuser` 会话建立
+（aarch64 1200s、其余 300s），再按 runner 上限等 TAP（900s + 120s 余量）。
+单元 `TimeoutStartSec=2280` 覆盖两段之和，三者保持
+`LIMIT < WAIT < unit` 的次序，任一环放宽都要同步其外环；会话始终不出现时
+结论直接记 `reason=no-session`，不再把会话问题误报成 TAP 超时。探针不设
+单项上限，runner 为每项输出 `# probe <n> start/done` 并记录耗时，卡住时 TAP
+末行即卡点；
 由于转发先于结论标记，宿主机命中
 `AIRYMAX-SMOKE-PASS` 时 TAP 全文已在串口，`image-ci.yml` 的
 "Extract smoke TAP" 步骤据此还原 `smoke-<fw>-<n>.tap`

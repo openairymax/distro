@@ -813,7 +813,7 @@ LOGINCTL = """\
 cmd=""; prop=""
 while [ $# -gt 0 ]; do
     case "$1" in
-    list-sessions|show-session) cmd=$1 ;;
+    list-sessions|show-session|show-user) cmd=$1 ;;
     -p) shift; prop=$1 ;;
     -*) ;;
     esac
@@ -822,6 +822,11 @@ done
 if [ "$cmd" = list-sessions ]; then
     [ "${FAKE_SESSIONS_ON:-1}" = 0 ] && exit 0
     printf '%s\\n' "${FAKE_SESSIONS:-1 1000 airymax seat0}"
+    exit 0
+fi
+if [ "$cmd" = show-user ]; then
+    [ "${FAKE_USER_STATE:-active}" = absent ] && exit 1
+    printf '%s\\n' "${FAKE_USER_STATE:-active}"
     exit 0
 fi
 case "$prop" in
@@ -1428,6 +1433,7 @@ def report_tools(bin_dir):
     write(bin_dir, "systemd-analyze", ANALYZE)
     write(bin_dir, "systemctl", SYSTEMCTL)
     write(bin_dir, "journalctl", JOURNALCTL)
+    write(bin_dir, "loginctl", LOGINCTL)
 
 
 def flash_tools(bin_dir):

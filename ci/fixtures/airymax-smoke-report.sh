@@ -50,8 +50,18 @@ fi
 readonly TAP="${AIRYMAX_SMOKE_TAP:-/var/log/airymax/smoke.tap}"
 # 轮询上限必须大于 runner 的硬上限（900s），否则会话内的 TAP 还没落盘，
 # 报告侧就已经按超时判负。1020s 留两轮余量，且小于本单元的
-# TimeoutStartSec（1080s），保证脚本自己先收尾而不是被 systemd 杀掉。
+# TimeoutStartSec（2280s），保证脚本自己先收尾而不是被 systemd 杀掉。
 readonly WAIT="${AIRYMAX_SMOKE_WAIT:-1020}"
+# 会话锚点：本单元与图形目标并行启动，而 runner 是会话自启拉起的。
+# 慢速虚拟机上会话建立可晚于单元启动十分钟（aarch64 TCG 实测 590s），
+# 以单元起算的窗口会在 runner 尚未启动时耗尽。先等会话、再等 TAP，
+# 轮询上限才与 runner 的实际启动对齐。
+readonly SESS_USER="${AIRYMAX_SESSION_USER:-amuser}"
+case "$(uname -m)" in
+    aarch64) SESS_WAIT="${AIRYMAX_SESSION_WAIT:-1200}" ;;
+    *)       SESS_WAIT="${AIRYMAX_SESSION_WAIT:-300}" ;;
+esac
+readonly SESS_WAIT
 readonly STEP=2
 readonly TAP_TOKEN='AIRYMAX-TAP|'
 readonly CHAIN_MAX="${AIRYMAX_CHAIN_LINES:-24}"
@@ -146,6 +156,11 @@ conclude()
 
 main()
 {
+    if ! sess_wait "${SESS_USER}" "${SESS_WAIT}"; then
+        boot_health
+        conclude no-session
+        return 1
+    fi
     if ! wait_tap; then
         boot_chain
         boot_health

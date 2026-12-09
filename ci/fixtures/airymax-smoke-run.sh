@@ -22,8 +22,8 @@ readonly TAP="${LOG_DIR}/smoke.tap"
 # 上限会在合法等待中杀掉 runner，TAP 只剩 T1 与 Bail out! smoke timeout，
 # 报告侧据此判负——这是观测器的缺陷，不是产品缺陷。
 # 900s 按 TCG 实测量级留出余量；它与 airymax-smoke-report.sh 的轮询上限
-# （1020s）和单元的 TimeoutStartSec（1080s）成对改动，顺序为
-# LIMIT < WAIT < unit，任一处放宽都要同步后面两处。
+# （1020s，另加会话建立等待）和单元的 TimeoutStartSec（2280s）成对改动，
+# 顺序为 LIMIT < WAIT < unit，任一处放宽都要同步后面两处。
 readonly LIMIT="${AIRYMAX_SMOKE_LIMIT:-900}"
 
 write_tap()
