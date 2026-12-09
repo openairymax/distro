@@ -162,10 +162,14 @@ tap_fail() {
 }
 
 probe() { # probe <编号> <名称> <探测函数>
-    local id="$1" name="$2" out rc
+    local id="$1" name="$2" out rc t0
     shift 2
+    t0=${SECONDS}
+    printf '# probe %s start: %s\n' "${id}" "${name}"
     out="$("$@" 2>&1)"
     rc=$?
+    printf '# probe %s done: rc=%s %ss\n' "${id}" "${rc}" \
+        "$((SECONDS - t0))"
     if [ "${rc}" -eq 0 ]; then
         tap_ok "${id}" "${name}"
         [ -n "${out}" ] && note_lines "${out}"
@@ -686,28 +690,41 @@ t6_boot() {
 # 魔数按字节比对：命令替换会剥掉魔数之前的 NUL 填充并静默改判，
 # 且每个未签模块都会往 TAP 诊断里刷一行 shell 警告。
 # 魔数含结尾换行共 28 字节；按字节比对时不能丢那一字节，否则一次
-# 换行差异就被判成漏签。
+# 换行差异就被判成漏签。常规路径一次批量取尾（每文件恰 28 字节，
+# 拼接后按块比对），aarch64 TCG 上逐模块起进程会把全局预算吃满，
+# 只留下无卡点的 "smoke timeout"；仅当比对不一致时回到逐模块路径
+# 输出缺失清单，失败必须指名道姓。
 t6_sig() {
-    local rel="$1" ko total=0 bad=0 sig tailhex
+    local rel="$1" dir total sig hex want
 
+    dir="${SYSROOT}/usr/lib/modules/${rel}"
     sig="$(printf '%s\n' '~Module signature appended~' | od -An -tx1 | tr -d ' \n')"
-    while IFS= read -r -d '' ko; do
-        total=$((total + 1))
-        tailhex="$(tail -c 28 "${ko}" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-        if [ "${tailhex}" != "${sig}" ]; then
-            printf 'unsigned module: %s\n' "${ko}"
-            bad=$((bad + 1))
-        fi
-    done < <(find "${SYSROOT}/usr/lib/modules/${rel}" -name '*.ko' \
-        -print0 2>/dev/null)
+    total="$(find "${dir}" -name '*.ko' -print0 2>/dev/null |
+        tr -cd '\0' | wc -c)"
     [ "${total}" -gt 0 ] || {
         echo "no module under /usr/lib/modules/${rel}"
         return 1
     }
-    [ "${bad}" -eq 0 ] || {
-        echo "${bad}/${total} modules unsigned"
-        return 1
-    }
+    hex="$(find "${dir}" -name '*.ko' -exec tail -q -c 28 {} + 2>/dev/null |
+        od -An -tx1 | tr -d ' \n')"
+    want="$(awk -v s="${sig}" -v n="${total}" \
+        'BEGIN { while (n-- > 0) printf "%s", s }')"
+    [ "${hex}" = "${want}" ] && return 0
+    t6_sig_bad "${dir}" "${total}"
+}
+
+t6_sig_bad() {
+    local dir="$1" total="$2" ko bad=0 sig tailhex
+
+    sig="$(printf '%s\n' '~Module signature appended~' | od -An -tx1 | tr -d ' \n')"
+    while IFS= read -r -d '' ko; do
+        tailhex="$(tail -c 28 "${ko}" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+        [ "${tailhex}" = "${sig}" ] && continue
+        printf 'unsigned module: %s\n' "${ko}"
+        bad=$((bad + 1))
+    done < <(find "${dir}" -name '*.ko' -print0 2>/dev/null)
+    echo "${bad}/${total} modules unsigned"
+    return 1
 }
 
 # 污点位 8192 只有「加载过未签名模块」会置起来，因此它是签名判据的旁证：
