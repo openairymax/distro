@@ -148,8 +148,9 @@ check_arch()
 # 向所有已注册控制台广播），无头验收因此照旧能从 ttyS0 读到启动进度；
 # tty0 在末让安装器的 /dev/console 落在本地屏幕，无串口的整机（285H）
 # 不会在引导后黑屏，systemd-vconsole-setup 也能正常锁定 /dev/console。
-# 装机完成标记由 kickstart 的验收段直接写 /dev/ttyS0，不依赖 /dev/console
-# 的归属，故换序不改变安装腿的完成判读。
+# 安装腿的完成判读也不依赖 /dev/console 的归属：kickstart 的诊断行由
+# install-lib.sh 先写本架构的串口设备节点，只有命令行末位不是该串口时才
+# 再补一份到 /dev/console，换序只影响本地屏那一份的去向。
 default_kargs()
 {
     [ "$KARGS_SET" -eq 0 ] || return 0
