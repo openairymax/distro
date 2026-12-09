@@ -14,7 +14,7 @@
 # SystemdService= 键），由本单元显式给出完整 PATH。Type=dbus 让启动结果
 # 与总线名获取绑定，脚本提前退出会在 systemd 侧记为失败而不是挂住调用方。
 #
-# 不设 [Install]：这是按需激活的后端，不在任何 target 下常驻。
+# 不设安装段：这是按需激活的后端，不在任何 target 下常驻。
 # ===========================================================================
 [Unit]
 Description=UKUI Search system bus backend (systemd activation, PATH includes /usr/sbin)
