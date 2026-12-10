@@ -16,9 +16,12 @@
 #
 # 为什么值得改：默认 latarcyrheb-sun16 是 8x16，在 285H 的 2880x1800 面板上
 # 一屏 360x112 个约 0.8x1.7 mm 的字形，九行阶段行即使全是 ASCII 也读不出
-# （2026-11-09 实机）。同一 kbd 字体集里的 latarcyrheb-sun32 是 16x32，得到
-# 180x56，不需要改内核配置，也不影响桌面：X 跑在 fbdev 上用自己的分辨率与
-# Xft 字号。
+# （2026-11-09 实机）。16x32 的 latarcyrheb-sun32 解决了尺寸，却只是 8x16 的
+# 整倍放大：笔画固定 4px、'H' 墨迹占满 14/16 字宽，中英混排又粗又挤，长时间
+# 读命令很累（2026-12-10 用户反馈）。本包随源码携带 Terminus 4.49.1 的
+# ter-132n（SIL OFL 1.1）：同是 16x32、180x56，但按 16x32 原生绘制，笔画
+# 2px、字形 13/16，字距与笔画比例回到可读区间；不改内核配置，也不影响
+# 桌面：X 跑在 fbdev 上用自己的分辨率与 Xft 字号。
 #
 # 字体文件缺席时一个字节都不写：指向不存在的字体只会让控制台黑屏，比小字
 # 更糟。%{_sysconfdir}/vconsole.conf 归 systemd-udev 包，本脚本再持有同一
@@ -36,7 +39,7 @@ set -eu
 
 CF_FAIL=1
 CF_USE=2
-airy_cf_font=${AIRY_CONSOLE_FONT:-latarcyrheb-sun32}
+airy_cf_font=${AIRY_CONSOLE_FONT:-ter-132n}
 airy_cf_dir=${AIRY_CONSOLE_FONT_DIR:-/usr/lib/kbd/consolefonts}
 airy_cf_conf=${AIRY_CONSOLE_CONF:-/etc/vconsole.conf}
 airy_cf_log=${AIRY_CONSOLE_LOG:-/var/log/airymaxos/console-font.log}

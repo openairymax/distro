@@ -37,11 +37,13 @@
 #  10. 部署网络全局策略 /etc/NetworkManager/conf.d/99-airymax.conf：桌面
 #      形态的 DNS 管理与连通性探测口径，与镜像的包闭包成对断言。
 #  11. 把控制台字体切到 16x32：8x16 在 2880x1800 的面板上把一屏铺成
-#      360x112 个字形，开机阶段行事实上无法辨读（285H 实机）。字体文件由
-#      kbd 提供，判据与写入在 desktop/console-font.sh 里只定义一次，由本包
-#      %%post（升级）与 kickstart %%post（新装，在 anaconda 写完配置之后）
-#      各调用一次；该脚本只改 /etc/vconsole.conf 的 FONT 一行，路径本身归
-#      systemd-udev，本包不能持有，理由见 %%post 注释。
+#      360x112 个字形，开机阶段行事实上无法辨读（285H 实机）；sun32 只是
+#      8x16 的整倍放大，笔画 4px、墨迹占满 14/16 字宽，读起来又粗又挤
+#      （2026-12-10 用户反馈）。本包携带 Terminus 的 ter-132n（16x32 原生
+#      绘制，SIL OFL 1.1），判据与写入在 desktop/console-font.sh 里只定义
+#      一次，由本包 %%post（升级）与 kickstart %%post（新装，在 anaconda
+#      写完配置之后）各调用一次；该脚本只改 /etc/vconsole.conf 的 FONT
+#      一行，路径本身归 systemd-udev，本包不能持有，理由见 %%post 注释。
 #
 # 静态资产一律由 %%install 直接落到最终路径，%%post 不复制文件，同一路径只有
 # 一处事实来源。
@@ -159,6 +161,8 @@ Source57:       75-airymax-power-tray.sh
 Source58:       62-airymax-compose.sh
 Source59:       airymax-ukui-search-systemdbus.service
 Source60:       ukui-search-systemdbus.dbus
+Source61:       ter-132n.psf.gz
+Source62:       LICENSE-terminus
 
 Provides:       system-release
 Provides:       system-release(releasever)
@@ -522,7 +526,17 @@ install -m 0755 %{SOURCE4} \
 install -m 0755 %{SOURCE50} \
     %{buildroot}%{_datadir}/airymaxos/distro/desktop/console-font.sh
 
+# 控制台字体不再依赖 kbd 包的 sun32：sun32 是 8x16 的整倍放大，笔画 4px，
+# 在 2880x1800 上又粗又挤。ter-132n 是 Terminus 4.49.1 的 16x32 原生点阵
+# （SIL OFL 1.1），与 console-font.sh 的默认值成对出现；两者任一漂移都会让
+# 控制台回落到小字或粗字，故 %check 同时断言文件与 PSF2 魔法。
+install -d -m 0755 %{buildroot}/usr/lib/kbd/consolefonts
+install -m 0644 %{SOURCE61} \
+    %{buildroot}/usr/lib/kbd/consolefonts/ter-132n.psf.gz
+
 install -d -m 0755 %{buildroot}%{_datadir}/licenses/airymaxos-release
+install -m 0644 %{SOURCE62} \
+    %{buildroot}%{_datadir}/licenses/airymaxos-release/LICENSE-terminus
 install -m 0644 %{SOURCE6} \
     %{buildroot}%{_datadir}/licenses/airymaxos-release/LICENSE
 
@@ -737,6 +751,10 @@ grep -qxF 'SESS_CLASSES="greeter user"' \
     %{buildroot}/usr/lib/airymaxos/desktop/desktop_ready.sh
 bash -n %{buildroot}%{_datadir}/airymaxos/distro/desktop/70-airymax-ukui-policy.sh
 sh -n %{buildroot}%{_datadir}/airymaxos/distro/desktop/console-font.sh
+# 控制台字体必须真的进包且是 PSF2：脚本按名字找文件，字体被换包、路径漂移
+# 或误装成 PSF1 时，脚本会在目标机上静默跳过，T22 要到装机后才红。
+gzip -t %{buildroot}/usr/lib/kbd/consolefonts/ter-132n.psf.gz
+test "$(gzip -dc %{buildroot}/usr/lib/kbd/consolefonts/ter-132n.psf.gz | od -An -tx1 -N2 | tr -d ' \n')" = "72b5"
 grep -qxF 'user-session=ukui' \
     %{buildroot}%{_sysconfdir}/lightdm/lightdm.conf.d/50-airymax.conf
 grep -qxF 'autologin-user=amuser' \
@@ -1028,9 +1046,11 @@ fi
 
 # 控制台字体。默认的 latarcyrheb-sun16 是 8x16；在 285H 的 2880x1800 面板上
 # 一屏是 360x112 个约 0.8x1.7 mm 的字形，九行阶段行即使全是 ASCII 也读不出
-# 来（2026-11-09 实机）。切到同一字体集里的 latarcyrheb-sun32（16x32）得到
-# 180x56，不需要改内核配置，也不影响桌面：X 跑在 fbdev 上用自己的分辨率与
-# Xft 字号。
+# 来（2026-11-09 实机）。sun32（16x32）解决了尺寸，但它是 8x16 的整倍放大：
+# 笔画 4px、'H' 墨迹占满 14/16 字宽，中英混排又粗又挤（2026-12-10 用户
+# 反馈）。本包携带 Terminus 4.49.1 的 ter-132n，同为 16x32（180x56），按
+# 16x32 原生绘制，笔画 2px、字形 13/16；不改内核配置，也不影响桌面：X 跑
+# 在 fbdev 上用自己的分辨率与 Xft 字号。
 #
 # 判据与写入口径只在 desktop/console-font.sh 里定义：新装机时包事务跑完之后
 # anaconda 才按 kickstart 的 keyboard 指令重写 /etc/vconsole.conf，本包
@@ -1138,7 +1158,9 @@ fi
 %{_datadir}/icons/hicolor/scalable/status/network-wireless-signal-low-secure-symbolic.svg
 %{_datadir}/airymaxos/distro/desktop/70-airymax-ukui-policy.sh
 %{_datadir}/airymaxos/distro/desktop/console-font.sh
+/usr/lib/kbd/consolefonts/ter-132n.psf.gz
 %{_datadir}/licenses/airymaxos-release/LICENSE
+%{_datadir}/licenses/airymaxos-release/LICENSE-terminus
 
 %changelog
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1

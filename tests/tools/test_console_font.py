@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 FONT = Path(__file__).resolve().parents[2] / "desktop" / "console-font.sh"
-NAME = "latarcyrheb-sun32"
+NAME = "ter-132n"
 
 
 class FontTest(unittest.TestCase):
