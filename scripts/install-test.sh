@@ -799,6 +799,61 @@ wait_stages()
     done
 }
 
+# 按键助手经全局 KEY_PID 回传：放进 $(...) 会让命令替换等待后台进程的
+# 输出管道，而助手要活到结论出现为止。
+KEY_PID=""
+keys_start()
+{
+    local dir="$1" log="$2" start="$3"
+    KEY_PID=""
+    [ -n "${BOOT_KEYS}" ] || return 0
+    python3 "${DISTRO_ROOT}/scripts/lib/qmp_key.py" \
+        "${dir}/q.sock" "${log}" "${BOOT_KEYS}" \
+        "$((start + BOOT_TIMEOUT))" >"${dir}/qmp-keys.log" 2>&1 &
+    KEY_PID=$!
+}
+
+keys_stop()
+{
+    [ -n "${1:-}" ] || return 0
+    kill "$1" 2>/dev/null
+    wait "$1" 2>/dev/null
+    return 0
+}
+
+# 失败归因只在这里产出：三个非零退出码的区别仅是一句现场说明，判负动作
+# 与证据打包完全一致，拆成三段 case 会让每个分支各抄一遍 fail_note。
+boot_fail()
+{
+    local fw="$1" n="$2" code="$3" log="$4" qlog="$5" fwlog="$6"
+    local why
+    case "${code}" in
+    2) why="boot failure pattern" ;;
+    3) why=$(printf 'firmware found no bootable disk: %.110s' \
+           "$(log_tail "${fwlog}")") ;;
+    *) why=$(printf 'boot incomplete after %ss' "${BOOT_S}") ;;
+    esac
+    printf '%s in run-%s-%s\n' "${why}" "${fw}" "${n}" >&2
+    fail_note "${fw}" "${log}" "${qlog}" "${fwlog}" "${BOOT_S}"
+}
+
+# 会话探针腿停在结论行：TUI 路径按设计不进 graphical.target，桌面阶段
+# 不会发射，要求九阶段齐全等于要求它违背设计。其余腿的启动完成与否以
+# 九阶段齐全为准。
+boot_verdict()
+{
+    local fw="$1" n="$2" code="$3" log="$4" dir="$5" fwlog="$6"
+    if [ "${code}" -ne 0 ]; then
+        boot_fail "${fw}" "${n}" "${code}" "${log}" \
+            "${dir}/qemu-boot.log" "${fwlog}"
+        return 1
+    fi
+    [ -n "${BOOT_KEYS}" ] && return 0
+    wait_stages "${log}" && return 0
+    fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" "${fwlog}" "${BOOT_S}"
+    return 1
+}
+
 boot_run()
 {
     local fw="$1" n="$2" dir="${OUT}/run-$1-$2"
@@ -824,48 +879,18 @@ boot_run()
     PROG_AT=${PROGRESS_EVERY}
     "${QEMU}" "${QARGS[@]}" >/dev/null 2>"${dir}/qemu-boot.log" &
     pid=$!
-    keypid=""
-    if [ -n "${BOOT_KEYS}" ]; then
-        python3 "${DISTRO_ROOT}/scripts/lib/qmp_key.py" \
-            "${dir}/q.sock" "${log}" "${BOOT_KEYS}" \
-            "$((start + BOOT_TIMEOUT))" >"${dir}/qmp-keys.log" 2>&1 &
-        keypid=$!
-    fi
+    keys_start "${dir}" "${log}" "${start}"
+    keypid="${KEY_PID}"
     wait_marker "${log}" "${fwlog}" "${pid}" \
         "$((start + BOOT_TIMEOUT))" "${start}"
     code=$?
     stop_qemu "${pid}"
-    if [ -n "${keypid}" ]; then
-        kill "${keypid}" 2>/dev/null
-        wait "${keypid}" 2>/dev/null
-    fi
+    keys_stop "${keypid}"
     note_units "${log}"
     now=$(date +%s)
     BOOT_S=$((now - start))
-    case "${code}" in
-    0) if [ -n "${BOOT_KEYS}" ]; then
-           # 会话探针腿停在结论行：TUI 路径按设计不进 graphical.target，
-           # 桌面阶段不会发射，要求九阶段齐全等于要求它违背设计。
-           :
-       else
-           wait_stages "${log}" || {
-               fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" \
-                   "${fwlog}" "${BOOT_S}"
-               return 1
-           }
-       fi ;;
-    2) printf 'boot failure pattern in run-%s-%s/boot.log\n' "${fw}" "${n}" >&2
-       fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" "${fwlog}" "${BOOT_S}"
-       return 1 ;;
-    3) printf 'firmware found no bootable disk in run-%s-%s: %.110s\n' \
-           "${fw}" "${n}" "$(log_tail "${fwlog}")" >&2
-       fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" "${fwlog}" "${BOOT_S}"
-       return 1 ;;
-    *) printf 'boot incomplete in run-%s-%s/boot.log after %ss\n' \
-           "${fw}" "${n}" "${BOOT_S}" >&2
-       fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" "${fwlog}" "${BOOT_S}"
-       return 1 ;;
-    esac
+    boot_verdict "${fw}" "${n}" "${code}" "${log}" "${dir}" "${fwlog}" ||
+        return 1
     if [ -n "${MAX_BOOT}" ] && [ "${BOOT_S}" -gt "${MAX_BOOT}" ]; then
         printf 'boot run %s-%s took %ss > %ss\n' "${fw}" "${n}" \
             "${BOOT_S}" "${MAX_BOOT}" >&2
