@@ -131,14 +131,11 @@ def shim():
     return dest
 
 
-def launch(case, cols, rows):
+def spawn(argv, cols, rows, env):
+    """在独占 pty 上拉起一个会话首进程，返回 (pid, master, slave)。"""
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ,
                 struct.pack("HHHH", rows, cols, 0, 0))
-    env = os.environ.copy()
-    env["TERM"] = "linux"
-    if case == "probe-stale":
-        env["PATH"] = shim() + ":" + env.get("PATH", "/usr/bin:/bin")
     pid = os.fork()
     if pid == 0:
         try:
@@ -150,10 +147,30 @@ def launch(case, cols, rows):
             os.dup2(slave, 2)
             if slave > 2:
                 os.close(slave)
-            os.execvpe("boot-tui", ["boot-tui"], env)
+            os.execvpe(argv[0], argv, env)
         finally:
             os._exit(127)
     return pid, master, slave
+
+
+def launch(case, cols, rows):
+    env = os.environ.copy()
+    env["TERM"] = "linux"
+    if case == "probe-stale":
+        env["PATH"] = shim() + ":" + env.get("PATH", "/usr/bin:/bin")
+    return spawn(["boot-tui"], cols, rows, env)
+
+
+def reap(pid):
+    """结束整个会话并回收首进程；子进程可能已自行退出。"""
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
 
 
 def capture(case, cols, rows, need=(), total=120.0):
@@ -198,14 +215,7 @@ def capture(case, cols, rows, need=(), total=120.0):
         except OSError:
             break
     time.sleep(0.3)
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    try:
-        os.waitpid(pid, 0)
-    except ChildProcessError:
-        pass
+    reap(pid)
     return strip(bytes(buf)), slave
 
 
@@ -291,27 +301,11 @@ def audit_trace():
     text = "AIRYMAX-TUI-AUDIT verdict=skip reason=no-strace"
     if shutil.which("strace") and os.path.exists(tool):
         os.makedirs(os.path.dirname(log), exist_ok=True)
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ,
-                    struct.pack("HHHH", 24, 85, 0, 0))
         env = os.environ.copy()
         env["TERM"] = "linux"
         argv = ["strace", "-o", log, "-e",
                 "trace=open,openat,openat2,readlink,readlinkat", "boot-tui"]
-        pid = os.fork()
-        if pid == 0:
-            try:
-                os.close(master)
-                os.setsid()
-                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-                os.dup2(slave, 0)
-                os.dup2(slave, 1)
-                os.dup2(slave, 2)
-                if slave > 2:
-                    os.close(slave)
-                os.execvpe("strace", argv, env)
-            finally:
-                os._exit(127)
+        pid, master, slave = spawn(argv, 85, 24, env)
         os.set_blocking(master, False)
         end = time.monotonic() + 3.0
         while time.monotonic() < end:
@@ -321,14 +315,7 @@ def audit_trace():
                     os.read(master, 65536)
                 except OSError:
                     break
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            os.waitpid(pid, 0)
-        except ChildProcessError:
-            pass
+        reap(pid)
         for fd in (master, slave):
             try:
                 os.close(fd)
