@@ -57,7 +57,6 @@ def connect(path, until):
             sock.connect(path)
             return sock
         except OSError:
-            sock.close()
             if time.time() >= stop:
                 return None
             time.sleep(0.2)
@@ -74,10 +73,13 @@ def recv(sock):
 
 
 def handshake(sock):
-    if recv(sock) is None:
+    try:
+        if recv(sock) is None:
+            return False
+        sock.sendall(b'{"execute": "qmp_capabilities"}\n')
+        reply = recv(sock)
+    except OSError:
         return False
-    sock.sendall(b'{"execute": "qmp_capabilities"}\n')
-    reply = recv(sock)
     return reply is not None and b"return" in reply
 
 
@@ -92,8 +94,11 @@ def chosen(log):
 def press(sock, name):
     cmd = {"execute": "send-key",
            "arguments": {"keys": [{"type": "qcode", "data": name}]}}
-    sock.sendall((json.dumps(cmd) + "\n").encode())
-    recv(sock)
+    try:
+        sock.sendall((json.dumps(cmd) + "\n").encode())
+        recv(sock)
+    except OSError:
+        return
 
 
 def main(argv):
