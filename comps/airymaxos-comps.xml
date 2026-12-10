@@ -172,6 +172,13 @@
       <packagereq type="mandatory">wqy-zenhei-fonts</packagereq>
       <packagereq type="mandatory">dejavu-fonts</packagereq>
       <packagereq type="mandatory">liberation-fonts</packagereq>
+      <!-- 等宽 CJK：文泉驿两代都不是等宽族，DejaVu Mono 遇到汉字时只能
+           回退到它们，汉字步进与相邻西文对不齐，终端里中英混排的字距一眼
+           就散（2026-12-10 用户反馈）。Noto Sans Mono CJK SC 按「西文半角、
+           汉字全角」2:1 设计，是仓库内可直接解析的等宽 CJK 族（noarch，
+           三架构同包）；airymaxos-release 的 org.mate.interface override
+           把终端等宽字体指向它，两者必须同批存在，否则回落到 DejaVu -->
+      <packagereq type="mandatory">google-noto-sans-mono-cjk-sc-fonts</packagereq>
       <!-- 图标兜底：ukui-themes 只覆盖自己命名的图标，第三方 .desktop 与
            主题未命名的标准图标全部落在 hicolor；adwaita 作第二兜底，面板
            与开始菜单的通用项（搜索、电源、网络）取它的版本。缺两者时图标

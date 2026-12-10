@@ -16,6 +16,15 @@ picture-filename='/usr/share/backgrounds/airymaxos/qilian_photo_from_zhenyi.jpg'
 [org.mate.interface]
 icon-theme='ukui'
 
+# 终端等宽字体。镜像里此前没有任何等宽 CJK 族：mate-terminal 的
+# org.mate.interface monospace-font-name 默认是 Monospace 10，fontconfig
+# 解析成 DejaVu Sans Mono，汉字再回退到文泉驿；文泉驿不是等宽族，汉字步进
+# 与相邻西文对不齐，中英混排的字距一眼就散（2026-12-10 用户反馈）。
+# Noto Sans Mono CJK SC 按「西文半角、汉字全角」2:1 设计，comps 已把它列为
+# 桌面组必备；这里同时是 GTK/Qt 等宽文本的单一事实来源，mate-terminal 在
+# use-system-font=true（profile 默认）下直接取本键。
+monospace-font-name='Noto Sans Mono CJK SC 12'
+
 # 默认输入法：preload-engines 为空时 ibus 只加载系统 XKB 布局（xkb:us::eng），
 # libpinyin 引擎虽已安装却不在会话里，用户看到的就是「没有输入法」。登录后
 # 的当前引擎取列表首位，故把 libpinyin 放前面；英文键盘保留为第二引擎，
