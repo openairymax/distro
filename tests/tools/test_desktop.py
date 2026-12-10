@@ -509,12 +509,12 @@ class DesktopAssetTest(unittest.TestCase):
                      '--state "/var/lib/airymaxos/${name}"',
                      '[ -s "${root}/var/lib/airymaxos/${name}" ]',
                      "mount --rbind",
-                     "step /usr/lib/airymaxos/boot/grub_args.sh grub-args GRUB",
-                     "step /usr/lib/airymaxos/boot/efi_brand.sh efi-brand EFI"):
+                     "step 2 /usr/lib/airymaxos/boot/grub_args.sh grub-args GRUB",
+                     "step 3 /usr/lib/airymaxos/boot/efi_brand.sh efi-brand EFI"):
             self.assertIn(want, text)
         self.assertLess(
-            text.index("step /usr/lib/airymaxos/boot/grub_args.sh"),
-            text.index("step /usr/lib/airymaxos/boot/efi_brand.sh"))
+            text.index("step 2 /usr/lib/airymaxos/boot/grub_args.sh"),
+            text.index("step 3 /usr/lib/airymaxos/boot/efi_brand.sh"))
 
     def test_check_literals_match_assets(self):
         # %check 的 grep 字面量若与出厂资产漂移（缩进、拼写），要到构建期才

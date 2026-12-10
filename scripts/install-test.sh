@@ -100,6 +100,7 @@ PROG_AT=0
 MARKER="install complete"
 BOOT_MARKERS=()
 BOOT_MARKER_SET=0
+BOOT_KEYS=""
 FW_DIR=""
 ACCEL="tcg"
 
@@ -132,6 +133,10 @@ usage()
                        桌面/验收标记腿缺省不设上限
   --marker TEXT        %post 完成标记，缺省 "install complete"
   --boot-marker TEXT   启动完成标记，可重复；全部出现才算启动完成，缺省 "login:"
+  --boot-keys KEYS     冷启动腿经 QMP 向 guest 重发按键（逗号分隔的单字符
+                       QKeyCode，如 t），直到串口出现会话结论；用于验证
+                       引导期会话选择。该腿不要求九阶段齐全：TUI 路径按
+                       设计不发射桌面阶段。需要宿主有 python3。
   --fw-dir DIR         优先在该目录探测 OVMF/AAVMF 固件
   -h, --help           显示本帮助
 
@@ -187,6 +192,21 @@ need_num()
     esac
 }
 
+# 按键取值只接受单字符 QKeyCode（小写字母或数字）。大写、符号与多字符
+# 名称在 QEMU 的 qcode 表里另有写法，先在这里拒掉，免得运行期才发现拼错。
+check_keys()
+{
+    local k
+    [ -n "${BOOT_KEYS}" ] || return 0
+    local IFS=','
+    for k in ${BOOT_KEYS}; do
+        case "${k}" in
+        [a-z]|[0-9]) ;;
+        *) die "--boot-keys 只接受单字符小写字母或数字: ${BOOT_KEYS}" ;;
+        esac
+    done
+}
+
 parse_args()
 {
     while [ $# -gt 0 ]; do
@@ -212,6 +232,7 @@ parse_args()
             # 不缺省混入 login:——否则桌面腿会在登录提示一出现就判过。
             [ "${BOOT_MARKER_SET}" -eq 1 ] || BOOT_MARKERS=()
             BOOT_MARKERS+=("$2"); BOOT_MARKER_SET=1; shift 2 ;;
+        --boot-keys) optarg "$1" "$#"; BOOT_KEYS="$2"; shift 2 ;;
         --fw-dir) optarg "$1" "$#"; FW_DIR="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) die "未知参数: $1" ;;
@@ -223,6 +244,7 @@ parse_args()
     # 「未指定」：桌面腿与验收腿的墙钟包含会话初始化，不能被 30s 截断。
     [ "${BOOT_MARKER_SET}" -eq 1 ] || BOOT_MARKERS=("login:")
     [ "${MAX_BOOT_SET}" -eq 1 ] || [ "${BOOT_MARKERS[*]}" = "login:" ] || MAX_BOOT=""
+    check_keys
 }
 
 fw_probe()
@@ -282,6 +304,9 @@ check_env()
     cdrom|usb) ;;
     *) die "不支持的介质形态: ${MEDIA}" ;;
     esac
+    if [ -n "${BOOT_KEYS}" ] && ! need python3; then
+        die "--boot-keys 需要宿主提供 python3"
+    fi
     if [ "${FIRMWARE}" != bios ] && ! fw_probe; then
         # --firmware both 是「能测就测两条腿」的意图声明，宿主机没有
         # OVMF/AAVMF 时 UEFI 腿本就无从执行。此时按 bios 腿继续，而不是
@@ -779,36 +804,56 @@ boot_run()
     local fw="$1" n="$2" dir="${OUT}/run-$1-$2"
     local disk="${dir}/disk.qcow2" log="${dir}/boot.log"
     local fwlog="${dir}/firmware.log"
-    local pid start now code
+    local pid start now code keypid
     [ -f "${disk}" ] || {
         printf 'no disk for run-%s-%s\n' "${fw}" "${n}" >&2
         return 1
     }
     # 同 install_run：boot.log 若不轮转，wait_marker 首轮就能被上一轮的
     # 标记满足，空跑会被判为启动成功。
-    rm -f "${log}" "${fwlog}" "${dir}/qemu-boot.log" || return 1
+    rm -f "${log}" "${fwlog}" "${dir}/qemu-boot.log" \
+        "${dir}/q.sock" "${dir}/qmp-keys.log" || return 1
     qemu_base
     fw_args "${fw}" "${dir}" || return 1
     dev_disk "${disk}" "${fw}"
     dev_dbg "${fw}" "${dir}"
+    [ -z "${BOOT_KEYS}" ] ||
+        QARGS+=(-qmp "unix:${dir}/q.sock,server=on,wait=off")
     QARGS+=(-boot order=c -serial "file:${log}")
     start=$(date +%s)
     PROG_AT=${PROGRESS_EVERY}
     "${QEMU}" "${QARGS[@]}" >/dev/null 2>"${dir}/qemu-boot.log" &
     pid=$!
+    keypid=""
+    if [ -n "${BOOT_KEYS}" ]; then
+        python3 "${DISTRO_ROOT}/scripts/lib/qmp_key.py" \
+            "${dir}/q.sock" "${log}" "${BOOT_KEYS}" \
+            "$((start + BOOT_TIMEOUT))" >"${dir}/qmp-keys.log" 2>&1 &
+        keypid=$!
+    fi
     wait_marker "${log}" "${fwlog}" "${pid}" \
         "$((start + BOOT_TIMEOUT))" "${start}"
     code=$?
     stop_qemu "${pid}"
+    if [ -n "${keypid}" ]; then
+        kill "${keypid}" 2>/dev/null
+        wait "${keypid}" 2>/dev/null
+    fi
     note_units "${log}"
     now=$(date +%s)
     BOOT_S=$((now - start))
     case "${code}" in
-    0) wait_stages "${log}" || {
-           fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" \
-               "${fwlog}" "${BOOT_S}"
-           return 1
-       } ;;
+    0) if [ -n "${BOOT_KEYS}" ]; then
+           # 会话探针腿停在结论行：TUI 路径按设计不进 graphical.target，
+           # 桌面阶段不会发射，要求九阶段齐全等于要求它违背设计。
+           :
+       else
+           wait_stages "${log}" || {
+               fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" \
+                   "${fwlog}" "${BOOT_S}"
+               return 1
+           }
+       fi ;;
     2) printf 'boot failure pattern in run-%s-%s/boot.log\n' "${fw}" "${n}" >&2
        fail_note "${fw}" "${log}" "${dir}/qemu-boot.log" "${fwlog}" "${BOOT_S}"
        return 1 ;;
@@ -860,7 +905,7 @@ manifest()
         printf 'iso %s %s\n' "$(iso_sum)" "$(basename "${ISO}")"
         printf 'arch=%s\nfirmware=%s\nruns=%s\nmax_boot=%s\n' \
             "${ARCH}" "${FIRMWARE}" "${RUNS}" "${MAX_BOOT:-auto}"
-        printf 'media=%s\n' "${MEDIA}"
+        printf 'media=%s\nboot_keys=%s\n' "${MEDIA}" "${BOOT_KEYS:-none}"
         printf 'disk=%s\n' "$(disk_map)"
         printf 'accel=%s\ninstall_timeout=%s\nboot_timeout=%s\n' \
             "${ACCEL}" "${INSTALL_TIMEOUT}" "${BOOT_TIMEOUT}"

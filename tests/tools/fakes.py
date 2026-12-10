@@ -774,6 +774,12 @@ smoke-pass) printf 'AirymaxOS login:\\nAIRYMAX-SMOKE-PASS ' >> "$log"
     printf 'tap=/var/log/airymax/smoke.tap\\n' >> "$log" ;;
 smoke-fail) printf 'AirymaxOS login:\\nAIRYMAX-SMOKE-FAIL reason=tap ' >> "$log"
     printf 'tap=/var/log/airymax/smoke.tap\\n' >> "$log" ;;
+# 会话探针腿：按键生效后串口先出选择结论，再由 TUI 单元的就绪后置钩子
+# 补上会话状态行。两条行合起来才是「选了 TUI 且 TUI 真的起来」的证据。
+session-tui) printf 'AirymaxOS login:\\n' >> "$log"
+    printf 'AIRYMAX-SESSION choice=tui reason=key timeout=120 repeat=5\\n' \
+        >> "$log"
+    printf 'AIRYMAX-SESSION-STATE mode=tui\\n' >> "$log" ;;
 panic) printf 'Kernel panic - not syncing\\n' > "$log" ;;
 failed) printf '[FAILED] Failed to start airy.service\\n' >> "$log" ;;
 nomarker) printf 'booting\\n' > "$log" ;;

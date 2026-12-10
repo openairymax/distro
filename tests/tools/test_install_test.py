@@ -490,6 +490,28 @@ class InstallTestTest(unittest.TestCase):
         self.assertIn("virtio-gpu-pci", args)
         self.assertIn("AAVMF_CODE_4M.fd", args)
 
+    def test_boot_keys_qmp(self):
+        # 按键腿必须给 QEMU 开 QMP 通道，否则宿主只能空等选择窗口；
+        # 两条标记同时出现才判过：选了 TUI 与会话真的就绪是两件事。
+        self.tools()
+        res = self.install("--runs", "1", "--boot-keys", "t",
+                           "--boot-marker", "AIRYMAX-SESSION choice=tui",
+                           "--boot-marker", "AIRYMAX-SESSION-STATE mode=tui",
+                           FAKE_QEMU_BOOT_MODE="session-tui")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        args = self.qlog.read_text(encoding="utf-8").splitlines()
+        qmp = [a for a in args if a.startswith("unix:")]
+        self.assertEqual(len(qmp), 1)
+        self.assertIn("server=on,wait=off", qmp[0])
+        self.assertIn("boot_keys=t", self.manifest())
+        self.assertIn("ok 2", res.stdout)
+
+    def test_boot_keys_rejects_symbol(self):
+        self.tools()
+        res = self.install("--runs", "1", "--boot-keys", "ctrl-alt")
+        self.assertEqual(res.returncode, 5)
+        self.assertIn("--boot-keys", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

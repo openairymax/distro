@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 # ===========================================================================
 # airy-session-state — 会话真正就绪后写 mode
@@ -60,4 +60,15 @@ for name in mode desired; do
 done
 
 printf 'AIRYMAX-SESSION-STATE mode=%s\n' "${mode}"
+
+# 会话就绪是引导期的关键结论：只接串口的现场要能读到「TUI 起来了」还是
+# 「桌面起来了」。通道判据只有 con.sh 一份；本脚本的 fd1 是 tty1，con_sink
+# 会按 fd1 是终端而跳过，因此显式走 con_serial。
+CON="${AIRY_CON_SH:-${0%/*}/../scripts/con.sh}"
+if [ -r "${CON}" ]; then
+    # shellcheck source=../../system/scripts/con.sh
+    . "${CON}"
+    con_init
+    con_serial "AIRYMAX-SESSION-STATE mode=${mode}"
+fi
 exit 0
