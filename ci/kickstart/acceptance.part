@@ -38,6 +38,10 @@ install -m 0755 /run/install/repo/run-field.sh \
     "${root}/usr/lib/airymaxos/ci/run-field.sh"
 install -m 0755 /run/install/repo/tui_field_collect.sh \
     "${root}/usr/lib/airymaxos/ci/tools/tui_field_collect.sh"
+# 直读面取证与采集器同目录：run-field 按自身路径调用 ../tools/ 下的兄弟
+# 文件，层级与仓库内一致。
+install -m 0755 /run/install/repo/tui_sys_audit.sh \
+    "${root}/usr/lib/airymaxos/ci/tools/tui_sys_audit.sh"
 install -m 0644 /run/install/repo/log.sh \
     "${root}/usr/lib/airymaxos/ci/lib/log.sh"
 install -m 0755 /run/install/repo/fixtures/airymax-field-report.sh \

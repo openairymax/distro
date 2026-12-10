@@ -15,6 +15,11 @@
 # 一条记录常在数 KB，单行写串口会被 console 按行上限拆断，尾行丢掉前缀
 # 后无法还原；分块后每块远低于该上限，接收端按 rid 重组并可精确定位缺块。
 #
+# 四格之后另取一次直读面证据（AC-A7 的运行时一半）：装 strace 的镜像上
+# 再开一个 pty，把 boot-tui 放在 strace 下跑固定窗口，交 tools/tui_sys_audit.sh
+# 判「TUI 自己有没有直读 /sys 或 /proc」。缺 strace 时只发一行 skip，不改变
+# 四格的采集与判定——取证工具缺席是证据缺口，不是取证失败。
+#
 # 记录按「本机 + 本构建」幂等：同名 .field 已存在且 build/host 与本机
 # 当前值一致时跳过；不一致说明是重装或换构建前留下的旧读数，先移入
 # stale/ 保留原文件，再采本轮。用「文件存在」单独做跳过判据会把上一
@@ -68,6 +73,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -278,6 +284,67 @@ def retire(path, old):
     os.replace(path, target)
 
 
+def audit_trace():
+    """取一次直读面证据：TUI 自身在固定窗口内有没有打开 /sys 或 /proc。"""
+    tool = os.path.join(os.path.dirname(COLLECT), "tui_sys_audit.sh")
+    log = os.path.join(OUT, "raw", ARCH + "-tui-syscalls.log")
+    text = "AIRYMAX-TUI-AUDIT verdict=skip reason=no-strace"
+    if shutil.which("strace") and os.path.exists(tool):
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", 24, 85, 0, 0))
+        env = os.environ.copy()
+        env["TERM"] = "linux"
+        argv = ["strace", "-o", log, "-e",
+                "trace=open,openat,openat2,readlink,readlinkat", "boot-tui"]
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(master)
+                os.setsid()
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+                os.dup2(slave, 0)
+                os.dup2(slave, 1)
+                os.dup2(slave, 2)
+                if slave > 2:
+                    os.close(slave)
+                os.execvpe("strace", argv, env)
+            finally:
+                os._exit(127)
+        os.set_blocking(master, False)
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end:
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if ready:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    break
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+        for fd in (master, slave):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        res = subprocess.run([tool, "--from", log],
+                             capture_output=True, text=True, timeout=30)
+        lines = [ln for ln in res.stdout.splitlines()
+                 if ln.startswith("AIRYMAX-")]
+        text = "\n".join(lines) or \
+            "AIRYMAX-TUI-AUDIT verdict=empty reason=no-verdict"
+    blob = (text + "\n").encode()
+    store("raw/" + ARCH + "-syscalls.audit", blob)
+    emit("raw/" + ARCH + "-syscalls.audit", blob)
+
+
 def main():
     stamp = field_value("/etc/airymaxos-build", "BUILD_ID")
     host = "acceptance-" + ARCH
@@ -294,6 +361,7 @@ def main():
                   file=sys.stderr)
         seen, result, slave, frames = run_case(case)
         collect(case, seen, result, slave, frames)
+    audit_trace()
 
 
 main()

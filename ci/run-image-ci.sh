@@ -352,6 +352,7 @@ accept_ks()
     # ci/lib 两个目录，层级与仓库内一致。
     ADDS+=("${DISTRO_ROOT}/ci/run-field.sh")
     ADDS+=("${DISTRO_ROOT}/../ci/tools/tui_field_collect.sh")
+    ADDS+=("${DISTRO_ROOT}/../ci/tools/tui_sys_audit.sh")
     ADDS+=("${DISTRO_ROOT}/../ci/lib/log.sh")
 }
 
