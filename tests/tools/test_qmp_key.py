@@ -4,9 +4,10 @@
 # ===========================================================================
 # test_qmp_key.py — 按键注入助手的协议回归
 #
-# 助手只做一件事：连上 QMP、握手、按秒重发，直到串口出现会话结论。这里
-# 用一个只讲 QMP 的本地套接字驱动它，断言握手与 send-key 的真实报文，
-# 而不是假定 QEMU 会接受任何拼接。
+# 助手只做一件事：连上 QMP、握手、等到选择器就绪后按秒重发，直到串口
+# 出现会话结论。这里用一个只讲 QMP 的本地套接字驱动它，断言握手与
+# send-key 的真实报文，而不是假定 QEMU 会接受任何拼接；另有一条用例把
+# 就绪行拿掉，断言就绪之前一个键都不发——早到的键会停在固件菜单上。
 #
 # Author: Liren Wang <wangliren@spharx.cn>
 # Version: 0.0.5
@@ -24,6 +25,7 @@ from pathlib import Path
 
 HELPER = Path(__file__).resolve().parents[2] / "scripts" / "lib" / "qmp_key.py"
 PYTHON = shutil.which("python3") or "/usr/bin/python3"
+READY = "AIRYMAX-SESSION-PICK wait=120\n"
 MARK = "AIRYMAX-SESSION choice=tui"
 
 
@@ -86,6 +88,7 @@ class QmpKeyTest(unittest.TestCase):
                               text=True, capture_output=True, timeout=30)
 
     def test_sends_until_marker(self):
+        self.log.write_text("booting\n" + READY, encoding="utf-8")
         srv = Server(self.sock, self.log)
         srv.start()
         self.assertTrue(srv.ready.wait(5))
@@ -97,6 +100,17 @@ class QmpKeyTest(unittest.TestCase):
         keys = [c["arguments"]["keys"][0]["data"]
                 for c in srv.seen if c.get("execute") == "send-key"]
         self.assertEqual(keys, ["t"])
+
+    def test_waits_for_pick_ready(self):
+        srv = Server(self.sock, self.log)
+        srv.start()
+        self.assertTrue(srv.ready.wait(5))
+        res = self.run_helper(str(self.sock), str(self.log), "t",
+                              str(time.time() + 2))
+        srv.join(5)
+        self.assertEqual(res.returncode, 3, res.stderr)
+        self.assertFalse([c for c in srv.seen
+                          if c.get("execute") == "send-key"])
 
     def test_bad_key_rejected(self):
         res = self.run_helper(str(self.sock), str(self.log), "ctrl-alt",

@@ -6,13 +6,15 @@
 #
 # 用法: qmp_key.py SOCK LOG KEYS DEADLINE
 #   SOCK     QEMU 的 QMP unix 套接字
-#   LOG      guest 串口日志（选择结论写在其中）
+#   LOG      guest 串口日志（等待行与选择结论都写在其中）
 #   KEYS     逗号分隔的 QKeyCode，如 "t"
 #   DEADLINE 绝对时间（epoch 秒），到点仍未见结论即退出
 #
-# 引导期选择器进入原始终端时会清空输入队列，早于它送达的按键会被丢弃，
-# 因此每秒重发一次，直到串口出现 AIRYMAX-SESSION choice= 行。结论一出现
-# 就停止发送：此后再按下的键会落到 tty1 上已经接管的会话。
+# 发键必须等 guest 的会话选择器进原始终端之后：串口出现
+# `AIRYMAX-SESSION-PICK wait=` 即为其就绪信号。早到的按键不会丢在无人读的
+# 队列里，而是先被固件菜单接走——GRUB 倒计时一旦收到任意键就停在菜单上
+# 等回车，整台机器因此静默停滞，串口里连一行内核日志都没有。
+# 就绪之后每秒重发一次，直到串口出现 AIRYMAX-SESSION choice= 行。
 #
 # 退出码：0 见到结论；3 到点未见；1 连不上套接字；5 参数不合法。
 # ===========================================================================
@@ -24,6 +26,7 @@ import sys
 import time
 
 MARK = "AIRYMAX-SESSION choice="
+READY = "AIRYMAX-SESSION-PICK wait="
 CONNECT_LIMIT = 30
 RETRY = 1.0
 
@@ -83,10 +86,10 @@ def handshake(sock):
     return reply is not None and b"return" in reply
 
 
-def chosen(log):
+def seen(log, mark):
     try:
         with open(log, "r", encoding="utf-8", errors="replace") as fp:
-            return MARK in fp.read()
+            return mark in fp.read()
     except OSError:
         return False
 
@@ -112,14 +115,15 @@ def main(argv):
     if not handshake(sock):
         return fail(1, f"QMP 握手失败: {path}")
     while True:
-        if chosen(log):
+        if seen(log, MARK):
             sock.close()
             return 0
         if time.time() >= until:
             sock.close()
             return fail(3, f"到点未见会话结论: {log}")
-        for name in names:
-            press(sock, name)
+        if seen(log, READY):
+            for name in names:
+                press(sock, name)
         time.sleep(RETRY)
 
 
