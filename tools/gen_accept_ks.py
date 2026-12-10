@@ -10,6 +10,11 @@
 # 之前，输出到源码区之外的构建目录。夹具首行是幂等标记；重复插入
 # 会被拒绝，避免夹具叠加改变判定语义。
 #
+# 夹具需要的额外软件包以「# AIRYMAX-ACCEPTANCE-PKG 包名」逐行声明，
+# 由本工具注入产品配方的 %packages 区块，而不是在 %post 里另起事务：
+# 装机事务阶段缺包会直接失败并点名，装完再补则把缺包留到运行期。
+# 声明行本身不进入产物，产物里只有包名；产品配方与产品 ISO 不受影响。
+#
 # 退出码：0 成功；5 参数、内容或落点不满足。
 #
 # Author: Liren Wang <wangliren@spharx.cn>
@@ -19,10 +24,13 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
 MARK = "# AIRYMAX-ACCEPTANCE-FIXTURE"
+PKG = "# AIRYMAX-ACCEPTANCE-PKG"
+PKG_RE = re.compile(r"[a-z0-9][a-z0-9._+-]*")
 STOP = frozenset({"reboot", "poweroff", "halt", "shutdown"})
 DISTRO = Path(__file__).resolve().parents[1]
 EINVAL = 5
@@ -48,15 +56,54 @@ def stop_at(lines: list[str]) -> int | None:
     return pos
 
 
+def pkg_at(lines: list[str]) -> int | None:
+    pos = None
+    inside = False
+    for num, line in enumerate(lines):
+        text = line.strip()
+        if text.startswith("%packages"):
+            inside = True
+            pos = num + 1
+            continue
+        if not inside:
+            continue
+        if text.startswith("%"):
+            inside = False
+            continue
+        if text and not text.startswith("#"):
+            pos = num + 1
+    return pos
+
+
+def pkgs(overlay: str) -> list[str]:
+    names = []
+    for line in overlay.splitlines():
+        text = line.strip()
+        if not text.startswith(PKG):
+            continue
+        name = text[len(PKG):].strip()
+        if not PKG_RE.fullmatch(name):
+            raise ValueError(f"验收包名非法: {text}")
+        names.append(name)
+    return names
+
+
 def compose(base: str, overlay: str) -> str:
     if MARK in base:
         raise ValueError("基础配方已包含验收夹具")
     if not overlay.startswith(MARK):
         raise ValueError(f"夹具缺少幂等标记: {MARK}")
-    part = overlay.splitlines(keepends=True)
+    names = pkgs(overlay)
+    part = [line for line in overlay.splitlines(keepends=True)
+            if not line.strip().startswith(PKG)]
     if not part:
         raise ValueError("夹具为空")
     lines = base.splitlines(keepends=True)
+    if names:
+        at = pkg_at(lines)
+        if at is None:
+            raise ValueError("基础配方缺少 %packages 区块")
+        lines[at:at] = [f"{name}\n" for name in names]
     pos = stop_at(lines)
     if pos is None:
         raise ValueError("基础配方缺少收尾命令")

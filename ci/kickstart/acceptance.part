@@ -2,6 +2,12 @@
 # 验收夹具（0.0.3 B 轮）。本文件不得进入产品配方：
 # tools/gen_accept_ks.py 在构建期把它插入 workstation kickstart 的
 # 收尾命令之前，产物只落在源码区之外的构建目录。
+#
+# 直读面取证（AC-A7 的运行时一半）要靠 ptrace 跟踪 boot-tui 打开过哪些
+# 路径。strace 只在验收镜像里装：产品镜像不带调试器，取证工具缺席时
+# 采集端只会发 verdict=skip，这条判据就永远没有读数。声明行由生成器
+# 注入 %packages，装机事务阶段缺包即失败，不留到运行期才发现。
+# AIRYMAX-ACCEPTANCE-PKG strace
 %post --nochroot --log=/root/airymax-acceptance.log
 set -eu
 

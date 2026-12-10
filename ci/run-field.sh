@@ -325,8 +325,9 @@ def audit_trace():
                              capture_output=True, text=True, timeout=30)
         lines = [ln for ln in res.stdout.splitlines()
                  if ln.startswith("AIRYMAX-")]
-        text = "\n".join(lines) or \
-            "AIRYMAX-TUI-AUDIT verdict=empty reason=no-verdict"
+        text = "\n".join(lines) or (
+            "AIRYMAX-TUI-AUDIT verdict=empty reason=no-verdict rc=%d"
+            % res.returncode)
     blob = (text + "\n").encode()
     store("raw/" + ARCH + "-syscalls.audit", blob)
     emit("raw/" + ARCH + "-syscalls.audit", blob)
