@@ -266,20 +266,26 @@ diagnose()
 
 main()
 {
+    local rc=0
+
     ui_begin 桌面就绪
-    if ! boot_health; then
-        ui_fail 桌面就绪 'reason=boot'
+    boot_health || {
+        rc=$?
+        ui_fail 桌面就绪 "reason=boot rc=${rc} step=health"
         advise "${BOOT_HINT}"
-        say 'AIRYMAX-DESKTOP-FAIL reason=boot\n'
+        say 'AIRYMAX-DESKTOP-FAIL reason=boot rc=%s step=health\n' "${rc}"
         return 1
-    fi
-    if ! session_exec; then
-        ui_fail 桌面就绪 "reason=session path=${UKUI_SESSION}"
+    }
+    session_exec || {
+        rc=$?
+        ui_fail 桌面就绪 "reason=session path=${UKUI_SESSION}" \
+            "rc=${rc} step=session"
         diagnose
         advise "${DESK_HINT}"
-        say 'AIRYMAX-DESKTOP-FAIL reason=session path=%s\n' "${UKUI_SESSION}"
+        say 'AIRYMAX-DESKTOP-FAIL reason=session path=%s rc=%s step=session\n' \
+            "${UKUI_SESSION}" "${rc}"
         return 1
-    fi
+    }
     if wait_ready; then
         ui_ok 桌面就绪 "unit=${SESS_SVC}" \
             "class=$(session_field "${READY_ID}" Class)" \
@@ -287,12 +293,15 @@ main()
         say 'AIRYMAX-DESKTOP-READY unit=%s class=%s type=%s\n' \
             "${SESS_SVC}" "$(session_field "${READY_ID}" Class)" "${SESS_TYPE}"
         return 0
+    else
+        rc=$?
     fi
-    ui_fail 桌面就绪 "unit=${SESS_SVC} wait=${READY_WAIT}s"
+    ui_fail 桌面就绪 "unit=${SESS_SVC} wait=${READY_WAIT}s rc=${rc}" \
+        "step=ready"
     diagnose
     advise "${DESK_HINT}"
-    say 'AIRYMAX-DESKTOP-FAIL unit=%s wait=%ss\n' \
-        "${SESS_SVC}" "${READY_WAIT}"
+    say 'AIRYMAX-DESKTOP-FAIL unit=%s wait=%ss rc=%s step=ready\n' \
+        "${SESS_SVC}" "${READY_WAIT}" "${rc}"
     return 1
 }
 

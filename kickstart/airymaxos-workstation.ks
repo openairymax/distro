@@ -291,36 +291,6 @@ glibc-langpack-ko
 set -eu
 # %airy-embed: install-lib.sh
 # %airy-embed: disk-select.sh
-# 目标根的挂载点是安装器的实现细节（anaconda 各版本在 /mnt/sysroot 与
-# /mnt/sysimage 之间变化），按可执行文件实际位置判定，不猜环境变量。
-root=
-for c in "${ANA_INSTALL_PATH-}" "${INSTALL_ROOT-}" /mnt/sysroot /mnt/sysimage; do
-    [ -n "${c}" ] && [ -d "${c}/etc" ] || continue
-    root=${c}
-    break
-done
-
-[ -n "${root}" ] || {
-    airy_out "AIRYMAX-EFI-FAIL no-install-root"
-    exit 1
-}
-
-# 选盘记录要随系统留下：本段的 /tmp 属于安装器，装完即消失。记录由共享
-# 选盘器写，这里只把它复制进目标根；装机后 airy-disk status 以它为比对
-# 基准，缺记录即无从判断安装器当时选了哪块盘。
-export ANA_INSTALL_PATH="${root}"
-airy_keep || exit 1
-# 固件只决定 ESP 品牌化，不决定启动参数：参数落在 /etc/default/grub，两条
-# 腿写法相同。把整段按固件提前退出，非 EFI 装机就永远拿不到启动参数与关闭
-# 的 os-prober，装完第一次 grub2-mkconfig 即退回未收敛状态——BIOS 腿的冒烟
-# T15 正是这么失败的。
-uefi=0
-if [ -d /sys/firmware/efi ]; then
-    uefi=1
-else
-    airy_out "AIRYMAX-EFI-SKIP non-EFI install"
-fi
-
 # 段内挂载的目录在退出时全部还回去；rbind 把宿主的 /dev /proc /sys 视图
 # 覆盖到目标根，目标根原有内容在 umount -R 后自动恢复。
 owned=
@@ -332,7 +302,57 @@ umount_all()
     done
     owned=
 }
-trap umount_all EXIT
+
+# 失败只有一个出口：先还挂载，再发带 reason 与 step 的结构化失败行。直接
+# 调 airy_fail 会先摘掉本段的 EXIT 钩子，安装器里留下未还的挂载。
+efi_fail()
+{
+    umount_all
+    airy_fail "$@"
+}
+
+# 正常退出与 set -e 中止共用同一个钩子，两者都只执行一次。
+seg_done()
+{
+    local rc=$?
+
+    trap - EXIT
+    umount_all
+    [ "${rc}" -eq 0 ] || airy_fail EFI rc "rc=${rc}"
+}
+trap seg_done EXIT
+
+# 目标根的挂载点是安装器的实现细节（anaconda 各版本在 /mnt/sysroot 与
+# /mnt/sysimage 之间变化），按可执行文件实际位置判定，不猜环境变量。
+root=
+for c in "${ANA_INSTALL_PATH-}" "${INSTALL_ROOT-}" /mnt/sysroot /mnt/sysimage; do
+    [ -n "${c}" ] && [ -d "${c}/etc" ] || continue
+    root=${c}
+    break
+done
+
+[ -n "${root}" ] || efi_fail EFI no-install-root
+
+# 固件只决定 ESP 品牌化，不决定启动参数：参数落在 /etc/default/grub，两条
+# 腿写法相同。把整段按固件提前退出，非 EFI 装机就永远拿不到启动参数与关闭
+# 的 os-prober，装完第一次 grub2-mkconfig 即退回未收敛状态——BIOS 腿的冒烟
+# T15 正是这么失败的。
+uefi=0
+if [ -d /sys/firmware/efi ]; then
+    uefi=1
+else
+    airy_out "AIRYMAX-EFI-SKIP non-EFI install"
+fi
+# 段内步数随固件派生：BIOS 两步、EFI 三步，两种形态各自连续不跳号。
+total=2
+[ "${uefi}" -eq 0 ] || total=3
+
+# 选盘记录要随系统留下：本段的 /tmp 属于安装器，装完即消失。记录由共享
+# 选盘器写，这里只把它复制进目标根；装机后 airy-disk status 以它为比对
+# 基准，缺记录即无从判断安装器当时选了哪块盘。
+airy_step 1 "${total}" record
+export ANA_INSTALL_PATH="${root}"
+airy_keep || efi_fail EFI keep-record
 
 # efivars 与 ESP 都只在 anaconda 的引导装载程序阶段内是挂载的，装包与
 # %post 之间会被卸载；这里各自按需挂回，不依赖安装器的挂载时序。
@@ -355,10 +375,8 @@ for d in /dev /proc /sys; do
     owned="${owned} ${root}${d}"
 done
 
-[ "${uefi}" -eq 0 ] || mountpoint -q "${esp}" || {
-    airy_out "AIRYMAX-EFI-FAIL esp=${esp}"
-    exit 1
-}
+[ "${uefi}" -eq 0 ] || mountpoint -q "${esp}" ||
+    efi_fail EFI esp-unmounted "esp=${esp}"
 
 # 日志落在目标根内：--log 指定的文件在安装器环境，装机结束即随安装器消失，
 # 只有这里才是验收与事后归因都能读到的位置。
@@ -367,35 +385,34 @@ install -d -m 0755 "${root}${logdir}"
 
 # 两个收尾脚本的调用形状完全一致：chroot 进目标根、同一个 --esp、状态文件
 # 落在 /var/lib/airymaxos/<name>、日志落到 /var/log/airymax/<name>.log、串口
-# 标记 AIRYMAX-<tag>-OK/FAIL。抽成执行器，调用点只描述差异。
+# 标记 AIRYMAX-<tag>-OK/FAIL。抽成执行器，调用点只描述差异。chroot 期间
+# 串口没有新行，airy_wait 因此给这段补心跳：卡住时最后一行写明在跑哪个
+# 阶段、哪条命令、已等多久。
 step()
 {
-    local script="$1" name="$2" tag="$3" log rc=0
+    local idx="$1" script="$2" name="$3" tag="$4" log rc=0
 
+    airy_step "${idx}" "${total}" "${name}"
     log="${root}${logdir}/${name}.log"
-    if [ ! -x "${root}${script}" ]; then
-        airy_fail "${tag}" missing-script "script=${script}"
-    fi
-    chroot "${root}" "${script}" --esp /boot/efi \
+    [ -x "${root}${script}" ] ||
+        efi_fail "${tag}" missing-script "script=${script}"
+    airy_wait "${name}" chroot "${root}" "${script}" --esp /boot/efi \
         --state "/var/lib/airymaxos/${name}" >"${log}" 2>&1 || rc=$?
     while IFS= read -r line; do
         airy_out "${line}"
     done <"${log}"
     if [ "${rc}" -ne 0 ]; then
-        airy_fail "${tag}" script-rc \
-            "rc=${rc} log=${logdir}/${name}.log"
+        efi_fail "${tag}" script-rc "rc=${rc} log=${logdir}/${name}.log"
     fi
     # 退出码 0 不足以证明落地：脚本在「已经是目标状态」时也返回 0，状态
     # 文件是唯一事实，缺它即视为未完成。
-    [ -s "${root}/var/lib/airymaxos/${name}" ] || {
-        airy_fail "${tag}" state-absent \
-            "log=${logdir}/${name}.log"
-    }
+    [ -s "${root}/var/lib/airymaxos/${name}" ] ||
+        efi_fail "${tag}" state-absent "log=${logdir}/${name}.log"
     airy_out "AIRYMAX-${tag}-OK"
 }
 
-step /usr/lib/airymaxos/boot/grub_args.sh grub-args GRUB
-[ "${uefi}" -eq 0 ] || step /usr/lib/airymaxos/boot/efi_brand.sh efi-brand EFI
+step 2 /usr/lib/airymaxos/boot/grub_args.sh grub-args GRUB
+[ "${uefi}" -eq 0 ] || step 3 /usr/lib/airymaxos/boot/efi_brand.sh efi-brand EFI
 %end
 
 %post --log=/root/airymax-post.log

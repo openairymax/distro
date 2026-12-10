@@ -298,8 +298,8 @@ class DesktopReadyTest(unittest.TestCase):
         self.assertIn(
             'AIRYMAX-DESKTOP-HINT console=tty2 cmd="systemctl --failed',
             res.stdout)
-        self.assertEqual(res.stdout.rstrip().splitlines()[-1],
-                         f"{FAIL} reason=boot")
+        self.assertRegex(res.stdout.rstrip().splitlines()[-1],
+                         rf"^{FAIL} reason=boot rc=\d+ step=health$")
 
     def test_markers_mirror_to_screen(self):
         res = self.run_probe(FAKE_LIGHTDM="inactive")
