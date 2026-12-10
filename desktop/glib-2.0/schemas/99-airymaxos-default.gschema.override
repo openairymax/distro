@@ -33,3 +33,28 @@ monospace-font-name='Noto Sans Mono CJK SC 12'
 [org.freedesktop.ibus.general]
 preload-engines=['libpinyin','xkb:us::eng']
 engines-order=['libpinyin','xkb:us::eng']
+
+# 拼音引擎开箱即用。上游默认值把「候选 5 个、逗号句号不翻页、无联想、模糊音
+# 全关」留给了用户自己发现，首次装机的人只会觉得「输入法不好用」（2026-12-10
+# 用户反馈）。这里只改四项有明确收益的键，其余保持上游默认：
+#   - 一页 7 个候选：横向候选窗下少翻页，仍在一屏宽度内；
+#   - 逗号/句号翻页：与主流输入法的肌肉记忆一致；
+#   - 联想候选：词组输入后给出后接词，长句少敲键；
+#   - 模糊音只开平翘舌三对。上游子键默认还开着 f-h、l-n、an-ang、en-eng、
+#     in-ing，对标准普通话用户是噪声；逐项显式关闭，避免随上游默认值漂移。
+# 键名与类型取自 ibus-libpinyin 包内的 gschema（SP3 冻结点），不是推断值。
+[com.github.libpinyin.ibus-libpinyin.libpinyin]
+lookup-table-page-size=7
+comma-period-page=true
+suggestion-candidate=true
+fuzzy-pinyin=true
+fuzzy-pinyin-z-zh=true
+fuzzy-pinyin-c-ch=true
+fuzzy-pinyin-s-sh=true
+fuzzy-pinyin-f-h=false
+fuzzy-pinyin-l-n=false
+fuzzy-pinyin-g-k=false
+fuzzy-pinyin-l-r=false
+fuzzy-pinyin-an-ang=false
+fuzzy-pinyin-en-eng=false
+fuzzy-pinyin-in-ing=false
