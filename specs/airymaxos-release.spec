@@ -529,7 +529,7 @@ install -m 0755 %{SOURCE50} \
 # 控制台字体不再依赖 kbd 包的 sun32：sun32 是 8x16 的整倍放大，笔画 4px，
 # 在 2880x1800 上又粗又挤。ter-132n 是 Terminus 4.49.1 的 16x32 原生点阵
 # （SIL OFL 1.1），与 console-font.sh 的默认值成对出现；两者任一漂移都会让
-# 控制台回落到小字或粗字，故 %check 同时断言文件与 PSF2 魔法。
+# 控制台回落到小字或粗字，故 %%check 同时断言文件与 PSF2 魔法。
 install -d -m 0755 %{buildroot}/usr/lib/kbd/consolefonts
 install -m 0644 %{SOURCE61} \
     %{buildroot}/usr/lib/kbd/consolefonts/ter-132n.psf.gz

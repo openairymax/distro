@@ -316,11 +316,15 @@ class DesktopAssetTest(unittest.TestCase):
             "desktop/glib-2.0/schemas/99-airymaxos-default.gschema.override"))
         self.assertEqual(list(override.sections()),
                          ["org.mate.background", "org.mate.interface",
-                          "org.freedesktop.ibus.general"])
+                          "org.freedesktop.ibus.general",
+                          "com.github.libpinyin.ibus-libpinyin.libpinyin"])
         self.assertEqual(list(override["org.mate.background"]),
                          ["picture-filename"])
         self.assertEqual(list(override["org.mate.interface"]),
-                         ["icon-theme"])
+                         ["icon-theme", "monospace-font-name"])
+        self.assertEqual(
+            override["org.mate.interface"]["monospace-font-name"].strip("'\""),
+            "Noto Sans Mono CJK SC 12")
         self.assertEqual(
             override["org.mate.interface"]["icon-theme"].strip("'\""),
             "ukui")
@@ -332,6 +336,12 @@ class DesktopAssetTest(unittest.TestCase):
                          "['libpinyin','xkb:us::eng']")
         self.assertEqual(engines["engines-order"],
                          "['libpinyin','xkb:us::eng']")
+        # 候选页大小与模糊音是开箱体验的直接读数：7 个候选、只开平翘舌，
+        # 其余子键显式关闭，避免随上游默认值漂移回噪声状态。
+        pinyin = override["com.github.libpinyin.ibus-libpinyin.libpinyin"]
+        self.assertEqual(pinyin["lookup-table-page-size"], "7")
+        self.assertEqual(pinyin["fuzzy-pinyin-an-ang"], "false")
+        self.assertEqual(pinyin["fuzzy-pinyin-z-zh"], "true")
 
     def test_input_env(self):
         path = self.asset("desktop/xinitrc.d/70-airymax-im.sh")
