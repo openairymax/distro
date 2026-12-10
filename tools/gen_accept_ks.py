@@ -88,22 +88,30 @@ def pkgs(overlay: str) -> list[str]:
     return names
 
 
-def compose(base: str, overlay: str) -> str:
+def check(base: str, overlay: str) -> None:
     if MARK in base:
         raise ValueError("基础配方已包含验收夹具")
     if not overlay.startswith(MARK):
         raise ValueError(f"夹具缺少幂等标记: {MARK}")
-    names = pkgs(overlay)
+
+
+def inject(lines: list[str], names: list[str]) -> None:
+    if not names:
+        return
+    at = pkg_at(lines)
+    if at is None:
+        raise ValueError("基础配方缺少 %packages 区块")
+    lines[at:at] = [f"{name}\n" for name in names]
+
+
+def compose(base: str, overlay: str) -> str:
+    check(base, overlay)
     part = [line for line in overlay.splitlines(keepends=True)
             if not line.strip().startswith(PKG)]
     if not part:
         raise ValueError("夹具为空")
     lines = base.splitlines(keepends=True)
-    if names:
-        at = pkg_at(lines)
-        if at is None:
-            raise ValueError("基础配方缺少 %packages 区块")
-        lines[at:at] = [f"{name}\n" for name in names]
+    inject(lines, pkgs(overlay))
     pos = stop_at(lines)
     if pos is None:
         raise ValueError("基础配方缺少收尾命令")
