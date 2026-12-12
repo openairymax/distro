@@ -282,14 +282,29 @@ sh scripts/kconfig/merge_config.sh -m .config airymax-local.fragment
 %{kmake} %{?_smp_mflags} all modules
 # OS-STD-OBS-014：字节码随 core 分发，供 Agent 重载时引用。交叉构建走同一
 # 条命令：clang 的 bpf 目标只产出字节码，四架构得到同一份对象。
-# bpf_helper_defs.h 是内核树里的生成物，由本版本 scripts/bpf_doc.py 从
-# tools/include/uapi/linux/bpf.h 产出；-I tools/lib 让 <bpf/bpf_helpers.h>
-# 解析到树内同名头。这样字节码只与本内核的 UAPI 对齐，宿主装没装 libbpf、
+#
+# 头文件必须取自本内核导出的 UAPI。-target bpf 让 clang 丢掉目标三元组，
+# 默认搜索面里没有 Debian 系的多架构目录；只给 tools/lib 时 <linux/bpf.h>
+# 会落到宿主的 /usr/include，随后 <linux/types.h> 找不到 <asm/types.h> 而
+# 中断打包（宿主装的是哪一版 linux-libc-dev 也就成了隐式构建输入）。
+# headers_install 是内核自己导出 UAPI 的规范途径，按各架构 Kbuild 的
+# mandatory-y 生成 asm/types.h；tools/lib 让 <bpf/bpf_helpers.h> 解析到
+# 树内同名头。两者合起来，字节码只与本内核的 UAPI 对齐，宿主装没装 libbpf、
 # 装的是哪个版本，都不改变打包结果。debug 前缀映射去掉构建机路径。
+#
+# 导出目录先自查再编译：缺头时在这里给出可读的一句话，而不是让 clang 在
+# 四十分钟后抛一串 include 栈。
+%{kmake} headers_install INSTALL_HDR_PATH=%{ksrc}/_uapi
+for hdr in linux/bpf.h linux/types.h asm/types.h; do
+    test -f "%{ksrc}/_uapi/include/${hdr}" || {
+        printf 'build: 缺少导出的 UAPI 头 %s\n' "${hdr}" >&2
+        exit 1
+    }
+done
 python3 %{ksrc}/scripts/bpf_doc.py --header \
     --file %{ksrc}/tools/include/uapi/linux/bpf.h \
     > %{ksrc}/tools/lib/bpf/bpf_helper_defs.h
-clang -g -O2 -target bpf -I %{ksrc}/tools/lib \
+clang -g -O2 -target bpf -I %{ksrc}/_uapi/include -I %{ksrc}/tools/lib \
     -fdebug-prefix-map=%{ksrc}=. -fdebug-prefix-map=%{_sourcedir}=. \
     -c %{SOURCE1} -o %{ksrc}/airy_probe.bpf.o
 %if %{native}

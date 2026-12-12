@@ -174,6 +174,26 @@ class KernelSpecTest(unittest.TestCase):
             self.assertIn("BuildRequires:  " + dep, common)
         self.assertNotIn("libbpf-devel", common)
 
+    def test_bpf_uapi_hermetic(self):
+        """字节码的 include 面必须自洽，不能落到宿主 UAPI 上。
+
+        -target bpf 让 clang 丢掉目标三元组，默认搜索面没有多架构目录；
+        只声明 tools/lib 时 <linux/bpf.h> 会解析到宿主的 /usr/include，
+        随后 <linux/types.h> 找不到 <asm/types.h>。宿主编译器装了什么版本
+        于是成了隐式构建输入，换一台构建机就可能失败或换一份 ABI。
+        """
+        build = body(self.text, "build")
+        export = build.find("headers_install INSTALL_HDR_PATH=%{ksrc}/_uapi")
+        compile_at = build.find("clang -g -O2 -target bpf")
+        self.assertNotIn(-1, (export, compile_at))
+        self.assertLess(export, compile_at)
+        self.assertIn("-I %{ksrc}/_uapi/include", build)
+        self.assertIn("-I %{ksrc}/tools/lib", build)
+        self.assertNotIn("-I /usr/include", build)
+        # 缺头时要在编译前给出可读的一句话
+        for hdr in ("linux/bpf.h", "linux/types.h", "asm/types.h"):
+            self.assertIn('"%{ksrc}/_uapi/include/${hdr}"', build)
+
     def test_bpf_object_packaged(self):
         """OS-STD-OBS-014：字节码随 core 分发，四处必须同时成立。"""
         self.assertIn("# spec-lint: source-root ../../../system/obs/ebpf",
