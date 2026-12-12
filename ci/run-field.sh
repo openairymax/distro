@@ -410,23 +410,39 @@ def busy():
     return sorted(names)
 
 
+def say_ready(waited, names):
+    """收尾一行：静止与超界都只在这里写，读法一致。"""
+    if names:
+        print("AIRYMAX-FIELD-READY waited=%d quiescent=0 busy=%s" % (
+            waited, ",".join(names)), flush=True)
+        return
+    print("AIRYMAX-FIELD-READY waited=%d quiescent=1" % waited, flush=True)
+
+
 def await_quiet():
     """等首启重活收尾再采样；窗口有界，超界照采并留下事实。"""
     start = time.monotonic()
-    while True:
-        names = busy()
-        waited = int(time.monotonic() - start)
-        if not names:
-            print("AIRYMAX-FIELD-READY waited=%d quiescent=1" % waited,
-                  flush=True)
-            return
-        if waited >= QUIET_CAP:
-            print("AIRYMAX-FIELD-READY waited=%d quiescent=0 busy=%s" % (
-                waited, ",".join(names)), flush=True)
-            return
+    names = busy()
+    while names and time.monotonic() - start < QUIET_CAP:
         print("AIRYMAX-FIELD-WAIT busy=%s waited=%d" % (
-            ",".join(names), waited), flush=True)
+            ",".join(names), int(time.monotonic() - start)), flush=True)
         time.sleep(QUIET_TICK)
+        names = busy()
+    say_ready(int(time.monotonic() - start), names)
+
+
+def done_before(case, stamp, host):
+    """本机本构建是否已有记录；旧构建的记录先挪进 stale 再重采。"""
+    dest = os.path.join(OUT, ARCH + "-" + case + ".field")
+    if not os.path.exists(dest):
+        return False
+    if field_value(dest, "build") == stamp and \
+            field_value(dest, "host") == host:
+        print("run-field: 本机本构建已有记录，跳过 " + case, file=sys.stderr)
+        return True
+    retire(dest, field_value(dest, "build"))
+    print("run-field: 旧构建记录移入 stale 后重采 " + case, file=sys.stderr)
+    return False
 
 
 def main():
@@ -434,16 +450,8 @@ def main():
     host = "acceptance-" + ARCH
     await_quiet()
     for case in CASES:
-        dest = os.path.join(OUT, ARCH + "-" + case + ".field")
-        if os.path.exists(dest):
-            if field_value(dest, "build") == stamp and \
-                    field_value(dest, "host") == host:
-                print("run-field: 本机本构建已有记录，跳过 " + case,
-                      file=sys.stderr)
-                continue
-            retire(dest, field_value(dest, "build"))
-            print("run-field: 旧构建记录移入 stale 后重采 " + case,
-                  file=sys.stderr)
+        if done_before(case, stamp, host):
+            continue
         start = time.monotonic()
         seen, result, slave, frames = run_case(case)
         print("AIRYMAX-FIELD-CASE case=%s result=%s elapsed=%d" % (
