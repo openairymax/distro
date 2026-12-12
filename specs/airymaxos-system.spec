@@ -355,13 +355,13 @@ cmake -S security -B security-build -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=OFF
 cmake --build security-build -j "$(nproc 2>/dev/null || printf '1')" \
     --target airy-landlock airy-reconcile
-# CRD 校验、规划、shim 运行时与 CNI 链式插件不依赖内核导出头，未传
-# AIRY_HDR_ROOT 时构建入口只跳过 agentctl；这里按 target 构建，产物与
-# 单测共用同一套源码。
+# CRD 校验、规划、shim 运行时、CNI 链式插件与 agentctl 共用同一棵源码树；
+# agentctl 只读 [SC] 契约头，构建入口未传 AIRY_HDR_ROOT 时默认取 %%prep 还原
+# 的 kernel/include/uapi，并以 -idirafter 排在系统目录之后；其余目标不读内核头。
 cmake -S cloudnative -B cloudnative-build -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTING=OFF
 cmake --build cloudnative-build -j "$(nproc 2>/dev/null || printf '1')" \
-    --target airy-crdctl airy-shim airy-cni airy-supernode
+    --target airy-crdctl airy-shim airy-cni airy-supernode agentctl
 # Thinkdual 的复杂度评分与模式判定只读 UAPI 契约头；构建入口按默认相对
 # 路径找到 %%prep 还原的 kernel/include/uapi，不传额外变量。
 cmake -S cognition/thinkdual -B cognition-build -DCMAKE_BUILD_TYPE=Release \
@@ -560,6 +560,8 @@ install -m 0755 cloudnative-build/cni/airy-cni \
     %{buildroot}%{_sbindir}/airy-cni
 install -m 0755 cloudnative-build/supernode/airy-supernode \
     %{buildroot}%{_sbindir}/airy-supernode
+install -m 0755 cloudnative-build/agentctl/agentctl \
+    %{buildroot}%{_bindir}/agentctl
 install -m 0755 cognition-build/airy-thinkdual \
     %{buildroot}%{_sbindir}/airy-thinkdual
 install -m 0755 cognition-flow-build/airy-cogflow \
@@ -593,6 +595,7 @@ test -x %{buildroot}%{_sbindir}/airy-crdctl
 test -x %{buildroot}%{_sbindir}/airy-shim
 test -x %{buildroot}%{_sbindir}/airy-cni
 test -x %{buildroot}%{_sbindir}/airy-supernode
+test -x %{buildroot}%{_bindir}/agentctl
 test -x %{buildroot}%{_sbindir}/airy-thinkdual
 test -x %{buildroot}%{_sbindir}/airy-cogflow
 test -x %{buildroot}/usr/lib/airymaxos/scripts/health_check.sh
@@ -1199,6 +1202,7 @@ fi
 %{_sbindir}/airy-shim
 %{_sbindir}/airy-cni
 %{_sbindir}/airy-supernode
+%{_bindir}/agentctl
 %{_sbindir}/airy-thinkdual
 %{_sbindir}/airy-cogflow
 %dir %{_datadir}/airymax/crd
@@ -1258,6 +1262,13 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sat Dec 12 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-14
+- 交付云原生控制面命令行 agentctl：构建入口此前只在传入 AIRY_HDR_ROOT 时
+  才加这个目标，而打包构建不传该变量，配方从未编出它，镜像里的云原生命令
+  只有 CRD 校验、shim、CNI 与 supernode 四个。现在两条取头入口都成立：
+  传了导出根就用它，没传就回落到源码树 kernel/include/uapi 并以 -idirafter
+  排在系统目录之后，linux/types.h 仍取系统 UAPI；两路都缺契约头即失败，
+  不再静默跳过。安装位置 /usr/bin/agentctl，%check 增可执行断言。
 * Sat Dec 12 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-5
 - 失败处理器改为驱动本包交付的台账。包内全部 OnFailure= 都指向
   airy-incident@，而该模板此前 exec 的是 /usr/sbin/airyctl、又以 airy 身份
