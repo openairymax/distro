@@ -144,6 +144,9 @@ rpm -q airymaxos-release >/dev/null 2>&1 ||
 # system-release 缺失会让 anaconda 的 GRUB_DISTRIBUTOR 派生失败，grub-mkconfig
 # 在 set -e 下中止，装机结果不可引导；在装机段结束前显式判负。
 [ -r /etc/system-release ] || airy_fail INSTALL system-release
+# locale 落地：最小剖面装的 P0 语言包与工作站剖面相同，判据也必须是同一条
+# ——只声明 LANG 而不校验生成结果，缺包要等用户切到中文界面才发现。
+locale_land zh_CN.UTF-8
 # 编排单元随镜像落盘（OS-OPS-010 的包级前提）
 airy_step 2 8 system
 rpm -q airymaxos-system >/dev/null 2>&1 ||

@@ -434,21 +434,9 @@ rpm -q airymaxos-release >/dev/null 2>&1 || airy_fail INSTALL release-pkg
 #    因此带 inst.lang=en_US.UTF-8；目标系统仍要是中文桌面。anaconda 在
 #    %post 之前写 locale.conf，%post 是它的最后一步，所以这里写下的就是
 #    最终值——不依赖 inst.lang 与 ks lang 的优先级实现细节。
-printf 'LANG=zh_CN.UTF-8\n' >/etc/locale.conf
-airy_out "AIRYMAX-LOCALE-OK lang=zh_CN.UTF-8"
-#    locale 落地判据：locale.conf 只说明「要什么」，/usr/lib/locale 才说明
-#    「有什么」。语言包缺失或矩阵与镜像不一致时在此处判负并打印缺失清单，
-#    而不是等用户切到中文界面才发现字形全空。
-loc_log=/var/log/airymaxos/locale.log
-mkdir -p /var/log/airymaxos
-if ! /usr/bin/airy-locale check --conf /etc/locale.conf --require-generated \
-    >"${loc_log}" 2>&1; then
-    while IFS= read -r loc_msg; do
-        airy_out "AIRYMAX-LOCALE-FAIL ${loc_msg}"
-    done <"${loc_log}"
-    airy_fail INSTALL locale
-fi
-airy_out "AIRYMAX-LOCALE-CHECK-OK p0=2"
+#    locale 落地判据由 install-lib.sh 的 locale_land 唯一承担：写文件、
+#    校验生成、缺失判负三件事在一处，最小剖面调用同一函数。
+locale_land zh_CN.UTF-8
 #    编码策略判据：配置说明「允许什么」，check 用同一个判定器回答「配置与
 #    工具是否一致、工具能否读默认配置」。两者任一缺失都在装机阶段暴露。
 cs_log=/var/log/airymaxos/charset.log

@@ -43,6 +43,7 @@
 #   airy_fail  <family> <reason> [note]   发布失败标记并终止脚本段
 #   airy_trap  <family>                   置 EXIT 兜底失败标记
 #   set_default / acct_state / acct_req   目标根内断言（chroot %post）
+#   locale_land <lang>                    写 locale.conf 并校验已生成
 # ===========================================================================
 
 AIRY_STEP=
@@ -210,3 +211,29 @@ acct_req()
     airy_out "AIRYMAX-INSTALL-DIAG acct=$1 state=${state} want=$2"
     airy_fail INSTALL "$3"
 }
+
+# locale_land <lang> — 写入 /etc/locale.conf 并校验矩阵所列 locale 已生成。
+#
+# 两个剖面共用这一份实现：先前只有工作站剖面在 %post 里写文件并判负，最小
+# 剖面装了同样的语言包却没有任何落地判据，包缺失要等用户切到中文界面才
+# 表现为字形全空。locale.conf 只说明「要什么」，/usr/lib/locale 才说明
+# 「有什么」，两句话由 airy-locale check 一处回答；生成与判负都在装机段，
+# 不留「装完但不知道能不能显示」的状态。
+locale_land()
+{
+    local lang="${1:?locale_land 缺少 lang}"
+    local log=/var/log/airymaxos/locale.log msg
+
+    printf 'LANG=%s\n' "${lang}" >/etc/locale.conf
+    airy_out "AIRYMAX-LOCALE-OK lang=${lang}"
+    mkdir -p /var/log/airymaxos
+    if ! /usr/bin/airy-locale check --conf /etc/locale.conf \
+        --require-generated >"${log}" 2>&1; then
+        while IFS= read -r msg; do
+            airy_out "AIRYMAX-LOCALE-FAIL ${msg}"
+        done <"${log}"
+        airy_fail INSTALL locale
+    fi
+    airy_out "AIRYMAX-LOCALE-CHECK-OK p0=2"
+}
+
