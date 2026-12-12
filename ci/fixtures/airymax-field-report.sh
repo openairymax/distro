@@ -33,11 +33,11 @@ readonly BOOT_ID_FILE="${AIRYMAX_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
 readonly SESS_USER="${AIRYMAX_SESSION_USER:-amuser}"
 case "$(uname -m)" in
     aarch64)
-        WAIT="${AIRYMAX_FIELD_WAIT:-720}"
+        WAIT="${AIRYMAX_FIELD_WAIT:-1200}"
         SESS_WAIT="${AIRYMAX_SESSION_WAIT:-1200}"
         ;;
     *)
-        WAIT="${AIRYMAX_FIELD_WAIT:-240}"
+        WAIT="${AIRYMAX_FIELD_WAIT:-1100}"
         SESS_WAIT="${AIRYMAX_SESSION_WAIT:-300}"
         ;;
 esac

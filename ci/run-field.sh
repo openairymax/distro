@@ -29,6 +29,24 @@
 # probe-stale 需要探针给出旧契约。产品镜像里的 airy-probe 是本版实现，
 # 不会自发变旧；本格在 PATH 前面放一个只输出旧载荷的探针作为刺激，被
 # 测的仍是镜像里的 boot-tui 与它渲染出的画面。
+#
+# 四格之前先等首启重活收尾。装机后第一次启动，kdump 没有现成映像，会
+# 在会话已经起来的同时重建 initramfs（实测 aarch64 TCG 上 96 秒起、
+# 581 秒收尾，其中 392–451 秒是解析可执行依赖的重段）。取证量的是
+# 「机器静下来以后画面给了什么」，在这段窗口里采样只会量到一台被占满
+# 的机器的抖动：同一轮里 probe-stale 用满 120 秒没等到状态面，而晚些
+# 采的 display-zh 等到了。等待有界，超界照采并把 quiescent=0 写出来——
+# 把「机器还在忙」当成「取证失败」会掩盖真实原因。
+#
+# 等待、每格耗时、以及探针格失败时的探针行原文都写进串口：
+#   AIRYMAX-FIELD-WAIT busy=... waited=...
+#   AIRYMAX-FIELD-READY waited=... quiescent=0|1
+#   AIRYMAX-FIELD-CASE case=... result=... elapsed=...
+# 卡住时只看串口就知道停在哪一步、等了多久、屏幕上原本写着什么。
+#
+# 采集窗口不是固定开销：首进程退出后画面已定，读完 pty 缓冲即收尾，不再
+# 为同一帧空等满窗口。崩溃与卡住因此从耗时上就能分开——前者 elapsed 短，
+# 后者用满窗口。
 # ===========================================================================
 set -uo pipefail
 
@@ -91,6 +109,11 @@ ANSI = re.compile(
 CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 LIMIT = 8192
 CHUNK = 512
+# 首启重建 kdump 映像的进程名。等待有界：超过上限照采，只把 quiescent=0
+# 与仍在忙的进程名写出来，读数是否可信由判据与现场记录一起看着办。
+QUIET = ("dracut", "kdumpctl", "kexec")
+QUIET_CAP = 420.0
+QUIET_TICK = 10.0
 # F5 重绘：停顿读端时持续送键，让绘制写满 pty 输出队列，帧时才会超限。
 F5 = b"\x1b[15~"
 
@@ -173,6 +196,15 @@ def reap(pid):
         pass
 
 
+def exited(pid):
+    """首进程是否已退出；退出后不会再有新画面。"""
+    try:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return True
+    return done == pid
+
+
 def capture(case, cols, rows, need=(), total=120.0):
     pid, master, slave = launch(case, cols, rows)
     os.set_blocking(master, False)
@@ -181,6 +213,7 @@ def capture(case, cols, rows, need=(), total=120.0):
     storm = case == "render-slow"
     storm_end = start + 2.6
     settle_start = None
+    gone = 0.0
     while time.monotonic() - start < total:
         if storm and time.monotonic() < storm_end:
             try:
@@ -204,6 +237,11 @@ def capture(case, cols, rows, need=(), total=120.0):
             buf += chunk
             if need and settle_start is None and all(m in strip(bytes(buf)) for m in need):
                 settle_start = time.monotonic()
+        elif gone == 0.0 and exited(pid):
+            # 缓冲还要读完：先记下退出时刻，再给 0.3 秒排空 pty。
+            gone = time.monotonic()
+        elif gone > 0.0 and time.monotonic() - gone > 0.3:
+            break
         if settle_start is not None and time.monotonic() - settle_start > 0.5:
             break
     for _ in range(20):
@@ -219,12 +257,27 @@ def capture(case, cols, rows, need=(), total=120.0):
     return strip(bytes(buf)), slave
 
 
+def probe_row(text):
+    """画面上「探针」那一行的原文；返回空串说明这一行还没落屏。
+
+    判失败时把这一行原样写进 observed：只写「探针行缺失或仍显示读数」
+    无法区分「状态面还没到」与「到了但结论不同」，而这两种情况的处置
+    完全不同——前者是采样窗口问题，后者是产品问题。
+    """
+    for line in text.splitlines():
+        at = line.find("探针")
+        if at >= 0:
+            return line[at:].strip()[:120]
+    return ""
+
+
 def run_case(case):
     if case == "probe-stale":
         text, slave = capture(case, 85, 24, need=("契约载荷不合规",))
-        hit = "探针" in text and "契约载荷不合规" in text
+        row = probe_row(text)
+        hit = "契约载荷不合规" in row
         seen = "探针=契约载荷不合规" if hit else \
-            "画面未出现契约拒绝（探针行缺失或仍显示读数）"
+            "探针行=%s" % (row or "缺（状态面未落屏）")
         return seen, "pass" if hit else "fail", slave, [text]
     if case == "render-slow":
         text, slave = capture(case, 85, 24, need=("render=slow",))
@@ -333,9 +386,53 @@ def audit_trace():
     emit("raw/" + ARCH + "-syscalls.audit", blob)
 
 
+def comm_of(pid):
+    try:
+        with open("/proc/" + pid + "/comm", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def busy():
+    """仍在跑首启重活的进程名；空集合表示机器已静止。
+
+    只认这三个名字：它们是首启重建 kdump 映像的整条链（kdumpctl 触发、
+    dracut 干活、kexec 装载）。按 CPU 占用率判忙会把正常开机抖动也算
+    进来，判据就随负载漂移了。
+    """
+    names = set()
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            name = comm_of(pid)
+            if name in QUIET:
+                names.add(name)
+    return sorted(names)
+
+
+def await_quiet():
+    """等首启重活收尾再采样；窗口有界，超界照采并留下事实。"""
+    start = time.monotonic()
+    while True:
+        names = busy()
+        waited = int(time.monotonic() - start)
+        if not names:
+            print("AIRYMAX-FIELD-READY waited=%d quiescent=1" % waited,
+                  flush=True)
+            return
+        if waited >= QUIET_CAP:
+            print("AIRYMAX-FIELD-READY waited=%d quiescent=0 busy=%s" % (
+                waited, ",".join(names)), flush=True)
+            return
+        print("AIRYMAX-FIELD-WAIT busy=%s waited=%d" % (
+            ",".join(names), waited), flush=True)
+        time.sleep(QUIET_TICK)
+
+
 def main():
     stamp = field_value("/etc/airymaxos-build", "BUILD_ID")
     host = "acceptance-" + ARCH
+    await_quiet()
     for case in CASES:
         dest = os.path.join(OUT, ARCH + "-" + case + ".field")
         if os.path.exists(dest):
@@ -347,7 +444,10 @@ def main():
             retire(dest, field_value(dest, "build"))
             print("run-field: 旧构建记录移入 stale 后重采 " + case,
                   file=sys.stderr)
+        start = time.monotonic()
         seen, result, slave, frames = run_case(case)
+        print("AIRYMAX-FIELD-CASE case=%s result=%s elapsed=%d" % (
+            case, result, int(time.monotonic() - start)), flush=True)
         collect(case, seen, result, slave, frames)
     audit_trace()
 

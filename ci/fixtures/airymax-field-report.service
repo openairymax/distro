@@ -20,9 +20,11 @@ ExecStart=/usr/lib/airymaxos/ci/airymax-field-report.sh
 StandardOutput=journal
 StandardError=journal
 # 脚本内部两段等待：会话建立（aarch64 1200s、其余 300s）加驱动完成
-# （aarch64 720s、其余 240s）。本单元按两段之和留 60s 余量，保证脚本
-# 先自行收尾而不是被 systemd 强制终止。
-TimeoutStartSec=1980
+# （aarch64 1200s、其余 1100s）。驱动完成一段包含首启重建 kdump 映像的
+# 静止等待（上限 420s）与四格的采集窗口，aarch64 TCG 上实测重建到 581s
+# 才收尾。本单元按两段之和留 60s 余量，保证脚本先自行收尾而不是被
+# systemd 强制终止。
+TimeoutStartSec=2500
 
 [Install]
 WantedBy=graphical.target
