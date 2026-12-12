@@ -19,6 +19,11 @@
 # 从 kernel/ 工作树确定性导出（git archive | gzip -n），不在仓库内落盘，
 # 故以 spec-lint 生成式源码声明豁免存在性检查。
 #
+# BPF 字节码：探针源码在 system/obs/ebpf/，以 source-root 声明为 Source1，
+# 由本配方以 clang -target bpf 编译，随 core 子包分发到
+# /usr/lib/airymaxos/bpf/（OS-STD-OBS-014）。字节码不含架构偏移，四架构
+# 共用同一份对象；加载器 airy-bpf 是出树验证工具，不入镜像。
+#
 # 与 190-distribution/01-rpm-packaging.md 的口径差异（已在 M-25 注记登记）：
 #   - 文档 §3.1 的 Source1/Source2、patches/、services/ 在 kernel/ 中不存在，
 #     本配方只消费真实存在的工作树内容；
@@ -141,14 +146,22 @@ ExclusiveArch:  x86_64 aarch64 riscv64 loongarch64
 # spec-lint: generated-source airymaxos-kernel-%{kernel_version}.tar.gz
 Source0:        airymaxos-kernel-%{kernel_version}.tar.gz
 
+# spec-lint: source-root ../../../system/obs/ebpf
+Source1:        airy_probe.bpf.c
+
 BuildRequires:  bc
 BuildRequires:  bison
+# clang 在四架构都需要：BPF 字节码（Source1）以 -target bpf 编译，产物与
+# 宿主架构无关，交叉构建同样执行；python3 运行 scripts/bpf_doc.py 生成
+# bpf_helper_defs.h，字节码因此与内核 UAPI 同源，不依赖宿主 libbpf 版本。
+BuildRequires:  clang
 BuildRequires:  elfutils-libelf-devel
 BuildRequires:  flex
 BuildRequires:  gcc
 BuildRequires:  libtraceevent-devel
 BuildRequires:  make
 BuildRequires:  openssl-devel
+BuildRequires:  python3
 BuildRequires:  python3-devel
 BuildRequires:  rsync
 BuildRequires:  zlib-devel
@@ -156,7 +169,6 @@ BuildRequires:  zlib-devel
 # llvm-strip 瘦身，perf 依赖 libcap/libnuma/sdt/libdw。交叉构建不产出
 # tools，故这些依赖随之只在原生构建时声明。
 %if %{native}
-BuildRequires:  clang
 BuildRequires:  elfutils-devel
 BuildRequires:  libcap-devel
 BuildRequires:  llvm
@@ -202,7 +214,8 @@ Obsoletes:      kernel-core
 
 %description core
 Bootable kernel image for AirymaxOS. Installation generates the matching
-initramfs and converges the boot menu onto it.
+initramfs and converges the boot menu onto it. The package also carries the
+compiled eBPF probe object under /usr/lib/airymaxos/bpf/.
 
 %package modules
 Summary:        AirymaxOS kernel modules
@@ -267,6 +280,18 @@ sh scripts/kconfig/merge_config.sh -m .config airymax-agent.fragment
 sh scripts/kconfig/merge_config.sh -m .config airymax-local.fragment
 %{kmake} olddefconfig
 %{kmake} %{?_smp_mflags} all modules
+# OS-STD-OBS-014：字节码随 core 分发，供 Agent 重载时引用。交叉构建走同一
+# 条命令：clang 的 bpf 目标只产出字节码，四架构得到同一份对象。
+# bpf_helper_defs.h 是内核树里的生成物，由本版本 scripts/bpf_doc.py 从
+# tools/include/uapi/linux/bpf.h 产出；-I tools/lib 让 <bpf/bpf_helpers.h>
+# 解析到树内同名头。这样字节码只与本内核的 UAPI 对齐，宿主装没装 libbpf、
+# 装的是哪个版本，都不改变打包结果。debug 前缀映射去掉构建机路径。
+python3 %{ksrc}/scripts/bpf_doc.py --header \
+    --file %{ksrc}/tools/include/uapi/linux/bpf.h \
+    > %{ksrc}/tools/lib/bpf/bpf_helper_defs.h
+clang -g -O2 -target bpf -I %{ksrc}/tools/lib \
+    -fdebug-prefix-map=%{ksrc}=. -fdebug-prefix-map=%{_sourcedir}=. \
+    -c %{SOURCE1} -o %{ksrc}/airy_probe.bpf.o
 %if %{native}
 make -C tools/perf %{?_smp_mflags}
 make -C tools/bpf/bpftool %{?_smp_mflags}
@@ -297,6 +322,12 @@ install -m 0644 %{ksrc}/System.map \
 # 意义——它同样逃不过那一步。
 rm -f %{buildroot}/usr/lib/modules/%{kernel_release}/build \
       %{buildroot}/usr/lib/modules/%{kernel_release}/source
+
+# OS-STD-OBS-014：字节码与 vmlinuz 同包分发，路径取设计锚点给定的
+# /usr/lib/airymaxos/bpf/，Agent 重载探针时按该路径取对象。
+install -d -m 0755 %{buildroot}/usr/lib/airymaxos/bpf
+install -m 0644 %{ksrc}/airy_probe.bpf.o \
+    %{buildroot}/usr/lib/airymaxos/bpf/
 
 %{kmake} INSTALL_HDR_PATH=%{buildroot}/usr headers_install
 rm -f %{buildroot}/usr/.install
@@ -401,6 +432,16 @@ assert_cfg 'CONFIG_LOCALVERSION="%{kernel_local}"'
 # 可利用的攻击面，关闭是加固而不是掩盖。基线若把这一项改回 not set，必须
 # 在此处中断打包，而不是留到装机后的启动日志里。
 assert_cfg 'CONFIG_BPF_UNPRIV_DEFAULT_OFF=y'
+# 可编程探针前置（OS-KER-106）：这七项在四架构片段里都已写入，但 merge_config
+# 之后若依赖不满足会被 olddefconfig 丢掉。缺失时字节码照样进镜像、探针却挂不
+# 上去，故障要留到 285H 才显形；因此在打包阶段中断。
+assert_cfg 'CONFIG_BPF=y'
+assert_cfg 'CONFIG_BPF_SYSCALL=y'
+assert_cfg 'CONFIG_BPF_JIT=y'
+assert_cfg 'CONFIG_BPF_JIT_ALWAYS_ON=y'
+assert_cfg 'CONFIG_BPF_EVENTS=y'
+assert_cfg 'CONFIG_KPROBES=y'
+assert_cfg 'CONFIG_DEBUG_INFO_BTF=y'
 # 实时带宽门禁（T23）：RT_GROUP_SCHED=y 时 systemd 把叶子单元的
 # cpu.rt_runtime_us 置 0，rtkit-daemon 连自己的 canary/watchdog 线程都提不到
 # SCHED_RR，每次开机刷二十余条 err 日志，桌面音频也拿不到实时优先级。
@@ -455,6 +496,21 @@ assert_file %{buildroot}/boot/System.map-%{kernel_release}
 assert_file %{ksrc}/System.map
 if ! readelf -h %{ksrc}/vmlinux >/dev/null 2>&1; then
     printf 'check: unreadable ELF: %s\n' %{ksrc}/vmlinux >&2
+    exit 1
+fi
+# OS-STD-OBS-014：字节码随 core 分发，装机后由 Agent 按固定路径加载。
+bpf_obj=%{buildroot}/usr/lib/airymaxos/bpf/airy_probe.bpf.o
+assert_file "$bpf_obj"
+# e_ident 16 字节 + e_type(ET_REL) + e_machine(EM_BPF=247) 固定为这一串；
+# clang 若退回宿主目标（x86/aarch64/riscv/loongarch 的 ELF），此处即断。
+if [ "$(od -An -tx1 -N20 "$bpf_obj" | tr -d ' \n')" \
+    != 7f454c460201010000000000000000000100f700 ]; then
+    printf 'check: not a BPF object: %s\n' "$bpf_obj" >&2
+    exit 1
+fi
+# .BTF 是 285H 侧 bpftool 与 Agent 解析 map、程序类型、类型布局的前提。
+if ! readelf -S "$bpf_obj" | grep -q '\.BTF'; then
+    printf 'check: no .BTF section: %s\n' "$bpf_obj" >&2
     exit 1
 fi
 # 模块签名门禁：签名不是 ELF 段。scripts/sign-file 把 PKCS#7、12 字节
@@ -609,6 +665,7 @@ depmod -a %{kernel_release}
 /boot/vmlinuz-%{kernel_release}
 /boot/config-%{kernel_release}
 /boot/System.map-%{kernel_release}
+/usr/lib/airymaxos/bpf/
 
 %files modules
 %exclude /usr/lib/modules/%{kernel_release}/build

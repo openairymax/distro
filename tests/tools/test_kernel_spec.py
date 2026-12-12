@@ -34,6 +34,14 @@ REQUIRED = (
     "CONFIG_AIRY_AGENT_TRACING=y",
     "CONFIG_AIRY_CAP_TABLE_SIZE=1024",
     "CONFIG_IO_URING=y",
+    # OS-KER-106：探针挂载前置，片段写入后仍可能被 olddefconfig 丢掉。
+    "CONFIG_BPF=y",
+    "CONFIG_BPF_SYSCALL=y",
+    "CONFIG_BPF_JIT=y",
+    "CONFIG_BPF_JIT_ALWAYS_ON=y",
+    "CONFIG_BPF_EVENTS=y",
+    "CONFIG_KPROBES=y",
+    "CONFIG_DEBUG_INFO_BTF=y",
 )
 
 # 负向判据只给符号名：kconfig 只对可见符号写 "# CONFIG_X is not set"，父符号
@@ -154,9 +162,31 @@ class KernelSpecTest(unittest.TestCase):
         head = self.text.partition("%description")[0]
         start = head.index("%if %{native}")
         block = head[start:head.index("%endif", start)]
-        for dep in ("clang", "llvm", "elfutils-devel", "libcap-devel",
+        for dep in ("llvm", "elfutils-devel", "libcap-devel",
                     "numactl-devel", "systemtap-sdt-devel"):
             self.assertIn("BuildRequires:  " + dep, block)
+
+    def test_bpf_build_deps(self):
+        """字节码在四架构都要编，clang 与 python3 不能只在原生段声明。"""
+        head = self.text.partition("%description")[0]
+        common = head[:head.index("%if %{native}")]
+        for dep in ("clang", "python3"):
+            self.assertIn("BuildRequires:  " + dep, common)
+        self.assertNotIn("libbpf-devel", common)
+
+    def test_bpf_object_packaged(self):
+        """OS-STD-OBS-014：字节码随 core 分发，四处必须同时成立。"""
+        self.assertIn("# spec-lint: source-root ../../../system/obs/ebpf",
+                      self.text)
+        self.assertIn("Source1:        airy_probe.bpf.c", self.text)
+        self.assertIn("-target bpf", body(self.text, "build"))
+        self.assertIn("/usr/lib/airymaxos/bpf/",
+                      norm(body(self.text, "install")))
+        self.assertIn("/usr/lib/airymaxos/bpf/",
+                      body(self.text, "files", "core"))
+        check = body(self.text, "check")
+        self.assertIn("7f454c460201010000000000000000000100f700", check)
+        self.assertIn(r"'\.BTF'", check)
 
     def test_localversion(self):
         self.assertIn('CONFIG_LOCALVERSION="%{kernel_local}"', self.text)
