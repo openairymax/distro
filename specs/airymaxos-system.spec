@@ -709,8 +709,11 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} python3 -B -m airymax_observe --help >
 test -f %{buildroot}%{_unitdir}/agentrt.target
 test -f %{buildroot}%{_unitdir}/agentrt-firstboot.service
 test -f %{buildroot}%{_unitdir}/airy-incident@.service
-grep -qxF 'ConditionPathExists=/usr/sbin/airyctl' \
+grep -qxF 'ConditionPathExists=/usr/bin/airy-incident' \
     %{buildroot}%{_unitdir}/airy-incident@.service
+grep -qF 'ExecStart=/usr/bin/airy-incident create --severity P2' \
+    %{buildroot}%{_unitdir}/airy-incident@.service
+! grep -qF '/usr/sbin/airyctl' %{buildroot}%{_unitdir}/airy-incident@.service
 test -f %{buildroot}%{_unitdir}/airy-alert.service
 test -f %{buildroot}%{_unitdir}/airymax-backup.service
 test -f %{buildroot}%{_unitdir}/airymax-backup.timer
@@ -1255,6 +1258,15 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sat Dec 12 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-5
+- 失败处理器改为驱动本包交付的台账。包内全部 OnFailure= 都指向
+  airy-incident@，而该模板此前 exec 的是 /usr/sbin/airyctl、又以 airy 身份
+  运行：两者都不在本包交付，模板在任何一次 OnFailure 上都只能以 203/EXEC
+  失败，把一条失败放大成两条。现在改为本包的 /usr/bin/airy-incident，按该
+  命令行的契约给出严重度与类别，检查项与 ExecStart 指向同一个二进制；账户
+  与业务组由本包 %pre 建。台账根 /var/lib/agentrt/incidents 交给
+  StateDirectory= 建，首次失败不再依赖该目录已存在。
+- 单元契约测试固定两条回归：改回 airyctl、删掉检查项，都判负。
 * Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-4
 - 三个守护共用 /run/airy 且保留运行目录，崩溃后残留的套接字会让重启时 bind
   得到 EADDRINUSE，再被启动限流打成 failed。启动前先分辨残留与在服务：
