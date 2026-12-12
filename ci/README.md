@@ -131,12 +131,21 @@ ci/run-image-ci.sh --out /out --iso-base /path/netinst.iso \
 同一观测点不设第二个判定者，`osaccrt_bootchain` 据此对账 `boot.service`。
 
 `airymax-field-report.service` 在冒烟报告单元之前运行：等待会话内
-`run-field.sh` 以同一 `boot_id` 写出 `done`，把 `stream` 原文以
-`AIRYMAX-FIELD|` 前缀转发到串口后才退出。两者共用会话锚点与两个等待段，
-顺序保证字段取证先于 `AIRYMAX-SMOKE-PASS` 落盘——宿主机命中通过标记即
-停止虚拟机，晚于结论的取证不再有机会出现。驱动缺失或超时不判本单元失败，
-只记一行 `AIRYMAX-FIELD-REPORT reason=...`，由宿主侧 `field-extract
---require` 判负，避免两个判定者给出互相矛盾的结论。
+`run-field.sh` 以同一 `boot_id` 写出 `done`，把 `stream` 原文转发到串口后才
+退出。两者共用会话锚点与两个等待段，顺序保证字段取证先于
+`AIRYMAX-SMOKE-PASS` 落盘——宿主机命中通过标记即停止虚拟机，晚于结论的
+取证不再有机会出现。驱动缺失或超时不判本单元失败，只记一行
+`AIRYMAX-FIELD-REPORT reason=...`，由宿主侧 `field-extract --require` 判负，
+避免两个判定者给出互相矛盾的结论。
+
+驱动完成一段按 aarch64 1200s、其余 1100s 取上限，单元
+`TimeoutStartSec=2500` 覆盖两段之和；四格之前先等 `dracut`／`kdumpctl`／
+`kexec` 退出（首启重建 kdump 映像会持续数分钟，期间采样量到的是抖动），
+等待有界 420s，超界照采并写 `quiescent=0`。串口据此可读出三段：
+`AIRYMAX-FIELD-WAIT busy=... waited=...`、`AIRYMAX-FIELD-READY
+waited=... quiescent=0|1`、每格一行 `AIRYMAX-FIELD-CASE case=... result=...
+elapsed=...`；探针格判负时 `observed` 带探针行原文，用来看是状态面没落屏
+还是结论不同。
 
 判定要求 TAP 计划末项与 `ok` 条数一致（当前 `1..31`）、无
 `not ok`/`Bail out!`/`# SKIP`、`# summary` 的 `fail=0`。报告单元与图形目标
