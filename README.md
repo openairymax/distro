@@ -65,75 +65,96 @@ injecting the ISO; never write plaintext.
 
 ```
 distro/
-├── release/
-│   └── os-release                 # Release identity SSoT (VERSION_ID)
-├── repo/
-│   └── airymax-os.repo            # DNF repo definitions (runtime clients only)
-├── specs/
-│   ├── macros.airymax             # FHS layout macros (/etc/rpm/macros.airymax)
-│   └── airymaxos-release.spec     # Distribution identity package
-├── kickstart/
-│   ├── airymaxos-minimal.ks       # Minimal unattended install (no desktop)
-│   └── airymaxos-workstation.ks   # Installer kickstart (UKUI as default desktop group)
+├── boot/
+│   ├── efi_brand.sh                          # ESP boot entry: create, brand, move to first
+│   └── grub_args.sh                          # Kernel command line and menu scope at install
+├── ci/
+│   ├── README.md                             # Smoke matrix (T1-T31 + X1) and gate usage
+│   ├── baseline/
+│   │   ├── err-budget                        # Boot-err ratchet baseline (T23)
+│   │   └── session-baseline.txt              # UKUI session component baseline (T1)
+│   ├── fixtures/                             # Acceptance payload: units, in-session scripts
+│   ├── kickstart/                            # Acceptance kickstart overlay fragment
+│   ├── fw-preflight.sh                       # Per-arch firmware coverage dry run
+│   ├── par_tests.py                          # Parallel runner for the tools rule tests
+│   ├── rt-accept.sh                          # Realtime acceptance gate (target kernel)
+│   ├── run-field.sh                          # In-session TUI field evidence driver
+│   ├── run-image-ci.sh                       # Image gate: five stages, two profiles
+│   ├── run-lint.sh                           # Static gate: syntax, header, specs, ks, tests
+│   └── run-smoke.sh                          # Smoke runner (TAP)
 ├── comps/
-│   ├── comps.dtd                  # Comps 1.0 DTD (local xmllint validation)
-│   └── airymaxos-comps.xml        # Package groups: airymax-desktop* → UKUI set
-├── lockfile/
-│   ├── README.md                  # Freeze policy + freeze-point log
-│   ├── rpms.in.yaml               # Lockfile input: upstream repos + package set
-│   ├── gen-lockfile.sh            # Lockfile generator (release workspace only)
-│   └── lock_check.py              # Offline verify/diff over a generated lockfile
-├── ostree/
-│   ├── README.md                  # rpm-ostree compose workflow
-│   └── airymaxos-workstation.treefile
-├── desktop/
-│   ├── README.md                  # UKUI integration policy (6 rules)
-│   ├── airymax-desktop.slice      # Low-interference cgroup slice
-│   ├── airymax-desktop-ready.service  # Graphical login chain readiness probe
-│   ├── desktop_ready.sh           # UKUI session + lightdm/greeter check
-│   ├── airymax-net-ready.service  # First-boot network readiness probe
-│   ├── net_ready.sh               # Address/source/gateway/DNS quartet reporter
-│   ├── boot_state.sh              # Failed-unit accounting shared library
-│   ├── 70-airymax-ukui-policy.sh  # Post-install policy script
-│   ├── lightdm/                   # lightdm seat policy
-│   ├── xinitrc.d/                 # X11 session IM, display and audio readiness
-│   ├── autostart/                 # XDG input method autostart entry
-│   ├── user@.service.d/           # Bind the session to airymax-desktop.slice
-│   ├── wallpaper/                 # Default wallpaper and UKUI registry
-│   └── glib-2.0/schemas/          # org.mate.background default override
+│   ├── comps.dtd                             # Comps 1.0 DTD (local xmllint validation)
+│   └── airymaxos-comps.xml                   # Package groups: airymax-desktop* to UKUI
+├── desktop/                                  # UKUI integration payload; see desktop/README.md
+├── firmware/
+│   ├── fw-flat.sh                            # Flatten firmware to the names drivers request
+│   ├── fw-manifest.txt                       # Package, class and path (a comps projection)
+│   └── fw-exempt.txt                         # Recorded exemptions, each with its reason
+├── kickstart/
+│   ├── airymaxos-minimal.ks                  # Minimal unattended install (no desktop)
+│   ├── airymaxos-workstation.ks              # Installer kickstart (UKUI default group)
+│   ├── disk-select.sh                        # Install-target selection (embedded, both)
+│   ├── install-lib.sh                        # Install-time printing and failure markers
+│   └── rtc-sync.sh                           # Bounded RTC write at install time
+├── lockfile/                                 # Freeze policy and inputs; see lockfile/README.md
 ├── login/
-│   └── 50-airymax-sshd.conf       # sshd drop-in: allow empty passwords
-├── ukui-patches/
-│   └── README.md                  # Zero-patch policy (reserved)
-├── tools/
-│   ├── lint_common.py             # Shared issue type and report format
-│   ├── spec_lint.py               # RPM spec static checker (E001-E020)
-│   ├── comps_lint.py              # comps semantic checker (C001-C010)
-│   ├── ks_lint.py                 # kickstart checker (K001-K015)
-│   └── tests/                     # Lint + build-driver regression tests
+│   ├── 00-airymax-screensaver                # X11 screensaver policy
+│   ├── 50-airymax-sshd.conf                  # sshd drop-in: empty password, delivery user
+│   └── 90-airymax-sudoers                    # Single NOPASSWD rule, delivery account
+├── network/
+│   └── 99-airymax.conf                       # NetworkManager: managed, live address changes
+├── ostree/
+│   ├── README.md                             # rpm-ostree compose workflow
+│   └── airymaxos-workstation.treefile        # Compose tree definition
+├── presets/
+│   ├── 90-airymax.preset                     # Pin own units off; boot-set enables later
+│   ├── 99-airymax-default-disable.preset     # First-match-wins catch-all disable
+│   └── boot-set                              # Units that must run at boot (one list)
+├── release/
+│   ├── motd                                  # Login banner
+│   └── os-release                            # Release identity SSoT (VERSION_ID)
+├── repo/
+│   ├── airymax-os.repo                       # DNF repo definitions (runtime clients only)
+│   └── mirrors.list                          # Mirror probe input, ranked by throughput
 ├── scripts/
 │   ├── lib/
-│   │   ├── arch.sh                # Host-arch normalisation (shared)
-│   │   ├── iso.sh                 # ISO manifest lookup (shared)
-│   │   └── outdir.sh              # Output-directory boundary guard (shared)
-│   ├── build-desktop.sh           # Installer medium: offline repo + mkksiso injection
-│   ├── build-iso.sh               # Unattended install ISO assembly (mkksiso)
-│   ├── build-kernel.sh            # Deterministic kernel archive + RPM entry point
-│   ├── build-rpms.sh              # Batch RPM build driver (output outside source tree)
-│   └── install-test.sh            # Unattended install x3 (TAP, QEMU)
-└── ci/
-    ├── README.md                  # Smoke matrix (T1-T31 + X1) and gate usage
-    ├── baseline/
-    │   ├── err-budget             # Boot-err ratchet baseline (T23)
-    │   └── session-baseline.txt   # UKUI session component baseline (T1)
-    ├── fixtures/                  # Acceptance payload: units + in-session scripts
-    ├── fw-preflight.sh            # Per-arch firmware coverage dry run
-    ├── kickstart/                 # Acceptance kickstart overlay fragment
-    ├── par_tests.py               # Parallel runner for the tools rule tests
-    ├── rt-accept.sh               # Realtime acceptance gate (target kernel)
-    ├── run-image-ci.sh            # Image gate: five-stage orchestration (minimal/desktop)
-    ├── run-lint.sh                # Static gate: syntax + header + spec/comps/ks + tests
-    └── run-smoke.sh               # Smoke runner (TAP)
+│   │   ├── arch.sh                           # Host-arch normalisation (shared)
+│   │   ├── iso.sh                            # ISO manifest lookup (shared)
+│   │   └── outdir.sh                         # Output-directory boundary guard (shared)
+│   ├── build-desktop.sh                      # Installer medium: offline repo, mkksiso
+│   ├── build-iso.sh                          # Unattended install ISO assembly (mkksiso)
+│   ├── build-kernel.sh                       # Deterministic kernel archive and RPM entry
+│   ├── build-rpms.sh                         # Batch RPM driver (output outside the tree)
+│   ├── install-test.sh                       # Unattended install x3 (TAP, QEMU)
+│   ├── site-iso.sh                           # Site medium: same bytes, partition scope only
+│   └── ukui-compat.sh                        # ukui D-Bus entry path reconciliation
+├── specs/
+│   ├── airy-release                          # RPM release-number SSoT
+│   ├── airymaxos-firmware.spec               # Kernel-firmware pairing as a dependency
+│   ├── airymaxos-release.spec                # Distribution identity package
+│   ├── airymaxos-system.spec                 # agentrt.target, unit set, runtime scripts
+│   ├── kernel/
+│   │   └── airymaxos-kernel.spec             # Image, modules, UAPI from the worktree
+│   └── macros.airymax                        # FHS macros (/etc/rpm/macros.airymax)
+├── tests/
+│   ├── rt/                                   # Realtime baseline recorder (target machine)
+│   └── tools/                                # Rule and build-driver regression tests
+├── tools/
+│   ├── banner_lint.py                        # Header banner version consistency
+│   ├── cfg_brand.py                          # Boot-menu branding and default-entry rewrite
+│   ├── comps_lint.py                         # comps semantic checker (C001-C015)
+│   ├── gen_accept_ks.py                      # Acceptance-ISO kickstart generator
+│   ├── isohybrid_sync.py                     # isohybrid medium triad check and repair
+│   ├── ks_embed.py                           # Expand shared install scripts into kickstart
+│   ├── ks_lint.py                            # Kickstart checker (K001-K021)
+│   ├── ks_spec.py                            # Repo, package and comps metadata from recipe
+│   ├── lint_common.py                        # Shared issue type and report format
+│   ├── mirror_probe.py                       # Rank mirror roots by measured throughput
+│   ├── preset_lint.py                        # systemd preset static checker
+│   ├── site_ks.py                            # Rewrite the product recipe to keep systems
+│   └── spec_lint.py                          # RPM spec static checker (E001-E020)
+└── ukui-patches/
+    └── README.md                             # Zero-patch policy (reserved)
 ```
 
 ## Static gates

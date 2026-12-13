@@ -55,67 +55,96 @@ SSH 侧由 `airymaxos-release` 安装
 
 ```
 distro/
-├── release/
-│   └── os-release                 # 发行版标识唯一事实源（VERSION_ID）
-├── repo/
-│   └── airymax-os.repo            # DNF 仓库定义（仅运行期客户端）
-├── specs/
-│   ├── macros.airymax             # FHS 布局宏（/etc/rpm/macros.airymax）
-│   └── airymaxos-release.spec     # 发行版标识包
-├── kickstart/
-│   ├── airymaxos-minimal.ks       # 最小无人值守安装（多用户 + sshd + chrony）
-│   └── airymaxos-workstation.ks   # 安装器 kickstart（UKUI 为默认桌面组）
+├── boot/
+│   ├── efi_brand.sh                          # ESP 引导项：建立、品牌化并置顶
+│   └── grub_args.sh                          # 安装期内核命令行与菜单范围的唯一来源
+├── ci/
+│   ├── README.md                             # 组合冒烟矩阵（T1-T31 + X1）与门禁用法
+│   ├── baseline/
+│   │   ├── err-budget                        # 开机错误棘轮基线（T23）
+│   │   └── session-baseline.txt              # UKUI 会话组件基线（T1）
+│   ├── fixtures/                             # 验收载荷：单元与会话内脚本
+│   ├── kickstart/                            # 验收 kickstart 覆盖片段
+│   ├── fw-preflight.sh                       # 各架构固件覆盖干跑
+│   ├── par_tests.py                          # 工具规则测试的并行执行器
+│   ├── rt-accept.sh                          # 实时性验收门禁（目标内核）
+│   ├── run-field.sh                          # 会话内 TUI 实机取证驱动
+│   ├── run-image-ci.sh                       # 镜像主门禁：五段编排，两种剖面
+│   ├── run-lint.sh                           # 静态门禁：语法、横幅、配方、ks、测试
+│   └── run-smoke.sh                          # 冒烟执行器（TAP）
 ├── comps/
-│   ├── comps.dtd                  # Comps 1.0 DTD（本地 xmllint 结构校验）
-│   └── airymaxos-comps.xml        # 包组定义：airymax-desktop* → UKUI 组件集
-├── lockfile/
-│   ├── README.md                  # 冻结策略 + 冻结点记录表
-│   ├── rpms.in.yaml               # 冻结输入：上游仓库 + 包清单
-│   ├── gen-lockfile.sh            # lockfile 生成脚本（仅发布工作区执行）
-│   └── lock_check.py              # 冻结集离线校验与 diff（verify/diff）
-├── ostree/
-│   ├── README.md                  # rpm-ostree compose 流程
-│   └── airymaxos-workstation.treefile
-├── desktop/
-│   ├── README.md                  # UKUI 集成策略（六条铁律 + 冻结点结论）
-│   ├── airymax-desktop.slice      # 桌面低干扰 cgroup slice
-│   ├── airymax-desktop-ready.service  # 图形登录链就绪探针
-│   ├── desktop_ready.sh           # UKUI 会话定义与 lightdm/greeter 校验
-│   ├── airymax-net-ready.service  # 首启联机就绪探针
-│   ├── net_ready.sh               # 地址/来源/网关/DNS 四元组与串口上报
-│   ├── boot_state.sh              # 失败单元记账与有界取证（共享库）
-│   ├── 70-airymax-ukui-policy.sh  # 安装后策略脚本（mask + 默认 target）
-│   ├── lightdm/                   # lightdm 座位策略
-│   ├── xinitrc.d/                 # X11 会话输入法、分辨率与音频就绪
-│   ├── autostart/                 # XDG 输入法自启项
-│   ├── user@.service.d/           # 会话挂接到 airymax-desktop.slice
-│   ├── wallpaper/                 # 默认壁纸与 UKUI 壁纸注册表
-│   └── glib-2.0/schemas/          # org.mate.background 默认值覆盖
+│   ├── comps.dtd                             # Comps 1.0 DTD（本机 xmllint 校验）
+│   └── airymaxos-comps.xml                   # 包组：airymax-desktop* 指向 UKUI
+├── desktop/                                  # UKUI 集成载荷；见 desktop/README.md
+├── firmware/
+│   ├── fw-flat.sh                            # 按驱动实际请求名补齐固件扁平入口
+│   ├── fw-manifest.txt                       # 包名、器件类别与路径（comps 的投影）
+│   └── fw-exempt.txt                         # 逐条记账的缺件豁免
+├── kickstart/
+│   ├── airymaxos-minimal.ks                  # 最小无人值守安装（无桌面）
+│   ├── airymaxos-workstation.ks              # 装机配方（UKUI 为默认桌面组）
+│   ├── disk-select.sh                        # 安装期选盘与布局（被两份配方嵌入）
+│   ├── install-lib.sh                        # 安装期打印、阶段与失败标记
+│   └── rtc-sync.sh                           # 装机期 RTC 限时写入与打点
+├── lockfile/                                 # 冻结点策略与输入；见 lockfile/README.md
 ├── login/
-│   └── 50-airymax-sshd.conf       # sshd drop-in：放行空口令
-├── ukui-patches/
-│   └── README.md                  # 零补丁策略（预留）
-├── tools/
-│   ├── lint_common.py             # 校验器共用的 Issue 类型与输出格式
-│   ├── spec_lint.py               # RPM 配方静态校验器（E001-E020）
-│   ├── comps_lint.py              # comps 语义校验器（C001-C010）
-│   ├── ks_lint.py                 # kickstart 语义校验器（K001-K015）
-│   └── tests/                     # 校验规则与构建驱动回归测试
+│   ├── 00-airymax-screensaver                # X11 锁屏策略
+│   ├── 50-airymax-sshd.conf                  # sshd 片段：交付账户允许空口令
+│   └── 90-airymax-sudoers                    # 交付账户的单条 NOPASSWD 规则
+├── network/
+│   └── 99-airymax.conf                       # NetworkManager：默认受管，地址变化可观测
+├── ostree/
+│   ├── README.md                             # rpm-ostree 组装流程
+│   └── airymaxos-workstation.treefile        # 组装树定义
+├── presets/
+│   ├── 90-airymax.preset                     # 把自有单元钉在关闭，启用只走 boot-set
+│   ├── 99-airymax-default-disable.preset     # 首命中即生效的兜底 disable
+│   └── boot-set                              # 必须开机即跑的单元清单（唯一一份）
+├── release/
+│   ├── motd                                  # 登录横幅
+│   └── os-release                            # 发行身份 SSoT（VERSION_ID）
+├── repo/
+│   ├── airymax-os.repo                       # DNF 仓库定义（只服务运行期客户端）
+│   └── mirrors.list                          # 镜像探测输入，按实测吞吐排序
 ├── scripts/
 │   ├── lib/
-│   │   ├── arch.sh                # 宿主架构归一（构建驱动共用）
-│   │   ├── iso.sh                 # ISO 清单解析（构建驱动共用）
-│   │   └── outdir.sh              # 产物目录边界守卫（构建驱动共用）
-│   ├── build-desktop.sh           # 镜像介质组装：离线仓库 + mkksiso 注入
-│   ├── build-iso.sh               # 无人值守安装 ISO 组装（mkksiso 注入）
-│   ├── build-kernel.sh            # 内核确定性归档与 RPM 构建入口
-│   ├── build-rpms.sh              # RPM 批量构建驱动（产物限于源码区之外）
-│   └── install-test.sh            # 三连测装机回归（安装 → 冷启动 → 判定）
-└── ci/
-    ├── README.md                  # 组合冒烟矩阵（T1-T4 + X1）
-    ├── run-image-ci.sh            # 镜像主门禁：五段编排（minimal/desktop）
-    ├── run-lint.sh                # 静态门禁：语法 + 横幅版本 + 配方校验 + 测试
-    └── run-smoke.sh               # 冒烟执行脚本（TAP 输出）
+│   │   ├── arch.sh                           # 宿主架构归一（共用）
+│   │   ├── iso.sh                            # ISO 清单查找（共用）
+│   │   └── outdir.sh                         # 产物目录边界守卫（共用）
+│   ├── build-desktop.sh                      # 镜像介质组装：离线仓库与 mkksiso
+│   ├── build-iso.sh                          # 无人值守安装 ISO 组装（mkksiso）
+│   ├── build-kernel.sh                       # 内核确定性归档与 RPM 构建入口
+│   ├── build-rpms.sh                         # RPM 批量驱动（产物限于源码区之外）
+│   ├── install-test.sh                       # 三连测装机回归（安装、冷启、判定）
+│   ├── site-iso.sh                           # 派生装机介质：同字节，只改分区作用域
+│   └── ukui-compat.sh                        # ukui D-Bus 入口与二进制落点的路径补齐
+├── specs/
+│   ├── airy-release                          # RPM 发行号唯一事实源
+│   ├── airymaxos-firmware.spec               # 内核与固件的对应写成 RPM 依赖
+│   ├── airymaxos-release.spec                # 发行身份包
+│   ├── airymaxos-system.spec                 # agentrt.target、单元集、运行期脚本
+│   ├── kernel/
+│   │   └── airymaxos-kernel.spec             # 以仓内工作树产出镜像、模块与 UAPI
+│   └── macros.airymax                        # FHS 布局宏（/etc/rpm/macros.airymax）
+├── tests/
+│   ├── rt/                                   # 目标机实时性基线记录
+│   └── tools/                                # 规则与构建驱动的回归测试
+├── tools/
+│   ├── banner_lint.py                        # 源文件横幅版本一致性校验
+│   ├── cfg_brand.py                          # 引导菜单品牌化与缺省安装项改写
+│   ├── comps_lint.py                         # comps 语义校验（C001-C015）
+│   ├── gen_accept_ks.py                      # 生成验收 ISO 的 kickstart
+│   ├── isohybrid_sync.py                     # isohybrid 介质三元一致性检查与修复
+│   ├── ks_embed.py                           # 把共享安装脚本展开进 kickstart 脚本段
+│   ├── ks_lint.py                            # kickstart 校验（K001-K021）
+│   ├── ks_spec.py                            # 从配方提取仓库、包规格与 comps 元数据
+│   ├── lint_common.py                        # 共享问题类型与报告格式
+│   ├── mirror_probe.py                       # 按实测吞吐给闭包镜像根排序
+│   ├── preset_lint.py                        # systemd preset 静态校验
+│   ├── site_ks.py                            # 把产品配方改写成保留既有系统的配方
+│   └── spec_lint.py                          # RPM 配方静态校验（E001-E020）
+└── ukui-patches/
+    └── README.md                             # 零补丁策略（预留）
 ```
 
 ## 静态门禁
