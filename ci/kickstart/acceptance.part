@@ -15,20 +15,21 @@ set -eu
 #    在 nochroot 环境从 /run/install/repo 复制到目标系统。
 root="${ANA_INSTALL_PATH:-/mnt/sysimage}"
 install -d -m 0755 "${root}/usr/lib/airymaxos/ci"
+install -d -m 0755 "${root}/usr/lib/airymaxos/ci/baseline"
 install -m 0755 /run/install/repo/run-smoke.sh \
     "${root}/usr/lib/airymaxos/ci/run-smoke.sh"
-#    T23 的棘轮预算必须与 run-smoke.sh 同目录：脚本按自身路径读
-#    err-budget，读不到即按 0 判定。0.0.4 首启 run 41989055666 的 T23
-#    就是这样判负的——镜像里只有脚本没有预算文件，26 条已知外来 err 被
+#    T23 的棘轮预算必须与 run-smoke.sh 保持同一相对布局：脚本按自身路径读
+#    baseline/err-budget，读不到即按 0 判定。0.0.4 首启 run 41989055666 的
+#    T23 就是这样判负的——镜像里只有脚本没有预算文件，26 条已知外来 err 被
 #    当成 51 条超预算噪声（`budget=0`）。夹具漏拷一次，判据就退化成最严，
 #    T23 永远为红，棘轮失去信号价值。
 install -m 0644 /run/install/repo/err-budget \
-    "${root}/usr/lib/airymaxos/ci/err-budget"
+    "${root}/usr/lib/airymaxos/ci/baseline/err-budget"
 #    T1 的会话组件基线同理由 run-smoke.sh 按自身路径读取：缺文件时脚本
 #    只能报「baseline missing」，无法逐项判定。它与上面的预算文件一样是
 #    判据的事实源，不是可选的说明文件。
 install -m 0644 /run/install/repo/session-baseline.txt \
-    "${root}/usr/lib/airymaxos/ci/session-baseline.txt"
+    "${root}/usr/lib/airymaxos/ci/baseline/session-baseline.txt"
 install -m 0755 /run/install/repo/fixtures/airymax-smoke-run.sh \
     "${root}/usr/lib/airymaxos/ci/airymax-smoke-run.sh"
 install -m 0755 /run/install/repo/fixtures/airymax-smoke-report.sh \

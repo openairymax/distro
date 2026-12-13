@@ -21,13 +21,13 @@
 #   AIRYMAX_SMOKE_BUILD_ID  发布清单记录的构建来源指纹。给出时要求与本机
 #                       BUILD_ID 逐字相同，把「装的是这一轮产出的镜像」变成
 #                       可判定事实；缺省只校验机内两处一致。
-#   AIRYMAX_SMOKE_BUDGET_FILE  分层 err 的棘轮预算文件；缺省读脚本同目录的
-#                       err-budget。机器类别与指纹由 airy-observe 按 `--root`
-#                       指向的 sysfs 现场判定，文件里没有本机所属的组即判负
-#                       （最严），不因缺组放行。
-#   AIRYMAX_SMOKE_BASELINE  T1 的会话组件基线；缺省读脚本同目录的
-#                       session-baseline.txt。缺文件即判负：名单本身就是
-#                       判据，读不到就无从判定会话是否完整。
+#   AIRYMAX_SMOKE_BUDGET_FILE  分层 err 的棘轮预算文件；缺省读脚本同目录
+#                       baseline/err-budget。机器类别与指纹由 airy-observe 按
+#                       `--root` 指向的 sysfs 现场判定，文件里没有本机所属的
+#                       组即判负（最严），不因缺组放行。
+#   AIRYMAX_SMOKE_BASELINE  T1 的会话组件基线；缺省读脚本同目录
+#                       baseline/session-baseline.txt。缺文件即判负：名单本身
+#                       就是判据，读不到就无从判定会话是否完整。
 #   AIRYMAX_SMOKE_BASE_WAIT  T1 的会话收敛窗口秒数（默认 45）。本脚本与基线
 #                       组件同由 XDG autostart 拉起，组件出现时刻彼此相差
 #                       数秒；窗口只给时间，不放宽判据，窗口内仍未出现即
@@ -114,15 +114,15 @@ BASE_WAIT="${AIRYMAX_SMOKE_BASE_WAIT:-45}"
 HOSTNAME_WANT="${AIRYMAX_SMOKE_HOST:-airymax-pc}"
 SYSROOT="${AIRYMAX_SMOKE_ROOT:-}"
 
-# 分层 err 的棘轮预算：与脚本同目录的版本化文件。哪一层、多少条由
-# airy-observe 判定，本脚本只负责把文件路径传下去——判定分散到两处，
-# 门禁与现场工具迟早各说各话。
+# 分层 err 的棘轮预算：与脚本同目录 baseline/ 下的版本化文件。哪一层、
+# 多少条由 airy-observe 判定，本脚本只负责把文件路径传下去——判定分散到
+# 两处，门禁与现场工具迟早各说各话。
 SELF_DIR="${BASH_SOURCE[0]%/*}"
 [ "${SELF_DIR}" = "${BASH_SOURCE[0]}" ] && SELF_DIR=.
-BUDGET_FILE="${AIRYMAX_SMOKE_BUDGET_FILE:-${SELF_DIR}/err-budget}"
+BUDGET_FILE="${AIRYMAX_SMOKE_BUDGET_FILE:-${SELF_DIR}/baseline/err-budget}"
 # T1 的会话组件基线：同一目录的名单文件。判据是「逐项常在」，不是「总数够」，
 # 因为总数会把「缺一个面板、多一个残留」抵成正常。
-BASE_FILE="${AIRYMAX_SMOKE_BASELINE:-${SELF_DIR}/session-baseline.txt}"
+BASE_FILE="${AIRYMAX_SMOKE_BASELINE:-${SELF_DIR}/baseline/session-baseline.txt}"
 
 # 判定者不把自己的结论当证据。上报单元（airymax-smoke-report.service）的失败
 # 由本轮 TAP 判定驱动，产品就绪单元在验收 ISO 又被 mask，于是它一旦红过，

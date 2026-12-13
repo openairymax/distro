@@ -340,12 +340,12 @@ accept_ks()
         --out "${out}" || die "无法生成验收 kickstart"
     KS="${out}"
     ADDS+=("${DISTRO_ROOT}/ci/run-smoke.sh")
-    # T23 的棘轮预算与脚本同目录：缺它脚本按 0 判定，验收会在此处直接暴露
-    # 「预算没随镜像交付」，而不是悄悄放宽。
-    ADDS+=("${DISTRO_ROOT}/ci/err-budget")
+    # T23 的棘轮预算与脚本保持 baseline/ 相对布局：缺它脚本按 0 判定，验收
+    # 会在此处直接暴露「预算没随镜像交付」，而不是悄悄放宽。
+    ADDS+=("${DISTRO_ROOT}/ci/baseline/err-budget")
     # T1 的会话组件基线同理：判据来自这份名单，缺文件时脚本只能判「无法
     # 取证」。两处声明（此处与 ks 片段的安装清单）由 AcceptFixtureTest 对账。
-    ADDS+=("${DISTRO_ROOT}/ci/session-baseline.txt")
+    ADDS+=("${DISTRO_ROOT}/ci/baseline/session-baseline.txt")
     ADDS+=("${DISTRO_ROOT}/ci/fixtures")
     # 实机取证驱动、唯一采集器与采集器依赖的日志原语。采集器按自身路径读
     # ../lib/log.sh，不复制第二份实现；验收片段把它们装到 ci/tools 与

@@ -568,7 +568,10 @@ class AcceptFixtureTest(unittest.TestCase):
 
     ADD = re.compile(r'ADDS\+=\("\$\{DISTRO_ROOT\}/(ci/[^"]+)"\)')
     COPY = re.compile(r"/run/install/repo/(\S+)")
-    NEED = re.compile(r"\$\{SELF_DIR\}/([A-Za-z0-9._-]+)")
+    NEED = re.compile(r"\$\{SELF_DIR\}/([A-Za-z0-9._/-]+)")
+    INSTALL = re.compile(
+        r"install -m \d+ /run/install/repo/(\S+) \\\n"
+        r'\s+"\$\{root\}/usr/lib/airymaxos/ci/([^"]+)"')
 
     def test_payload_installed(self):
         part = DISTRO / "ci" / "kickstart" / "acceptance.part"
@@ -591,22 +594,25 @@ class AcceptFixtureTest(unittest.TestCase):
         """run-smoke.sh 按自身路径读取的事实源必须随介质交付。
 
         两处声明互相对账只能保证「声明过的都装了」，管不到「该声明的没
-        声明」——T1 的会话基线就是这样漏掉的：脚本读 session-baseline.txt，
-        夹具既没入 ISO 也没装进系统，三条腿在 T1 同时判「无法取证」。
-        故以脚本自身的读取点为第三方事实源，缺一即失败。
+        声明」——T1 的会话基线就是这样漏掉的：脚本读 baseline/
+        session-baseline.txt，夹具既没入 ISO 也没装进系统，三条腿在 T1
+        同时判「无法取证」。故以脚本自身的读取点为第三方事实源，缺一即
+        失败；安装落点还必须与读取点同构，否则文件在而路径不对，判据同样
+        失效。
         """
         part = DISTRO / "ci" / "kickstart" / "acceptance.part"
-        needs = set(self.NEED.findall(
+        rels = set(self.NEED.findall(
             (DISTRO / "ci" / "run-smoke.sh").read_text(encoding="utf-8")))
-        self.assertIn("err-budget", needs)
+        self.assertIn("baseline/err-budget", rels)
         adds = {Path(rel).name
                 for rel in self.ADD.findall(SCRIPT.read_text(encoding="utf-8"))}
-        self.assertEqual(sorted(needs - adds), [],
-                         "run-smoke.sh 读取的同目录文件未随 ISO 交付")
-        copied = {Path(p).name
-                  for p in self.COPY.findall(part.read_text(encoding="utf-8"))}
-        self.assertEqual(sorted(needs - copied), [],
-                         "run-smoke.sh 读取的同目录文件未装进目标系统")
+        dest = dict(self.INSTALL.findall(part.read_text(encoding="utf-8")))
+        for rel in sorted(rels):
+            name = Path(rel).name
+            self.assertIn(name, adds, f"run-smoke.sh 读取的 {rel} 未随 ISO 交付")
+            self.assertEqual(dest.get(name), rel,
+                             f"run-smoke.sh 读取 {rel}，安装落点却是 "
+                             f"{dest.get(name)}")
 
 
 if __name__ == "__main__":

@@ -118,8 +118,10 @@ ci/run-image-ci.sh --out /out --iso-base /path/netinst.iso \
 1. `tools/gen_accept_ks.py` 把 `ci/kickstart/acceptance.part` 插入产品配方最后
    一个顶层 stop 命令之前，结果写 `OUT/acceptance/airymaxos-acceptance.ks`；
    源码区配方不被修改，重复叠加会被拒绝；
-2. `--add` 注入 `run-smoke.sh` 与 `fixtures/`，`%post --nochroot` 从安装
-   介质复制到 `/usr/lib/airymaxos/ci/`；
+2. `--add` 注入 `run-smoke.sh`、`baseline/` 两份基线数据与 `fixtures/`，
+   `%post --nochroot` 从安装介质复制到 `/usr/lib/airymaxos/ci/` 下对应位置；
+   `err-budget` 与 `session-baseline.txt` 落在 `ci/baseline/`，与脚本
+   `SELF_DIR/baseline/` 的读取点保持同一布局；
 3. autologin 进入 UKUI 后由 XDG autostart 运行
    `airymax-smoke-run.sh`，TAP 原子写入 `/var/log/airymax/smoke.tap`；
 4. `airymax-smoke-report.service` 轮询 TAP，先以 `AIRYMAX-TAP|` 前缀把 TAP
