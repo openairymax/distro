@@ -124,9 +124,9 @@ distro/
 （无需 `rpmbuild`/`mock`）：
 
 - `bash -n` 解析 `ci/`、`lockfile/`、`scripts/` 下全部 shell 入口；
-- `tools/head_lint.py` 校验源文件横幅的 `# Version:` 与
-  `release/os-release` 的 `VERSION_ID` 一致（H001 有作者横幅却缺版本行、
-  H002 版本陈旧）；配方包版本不在此重复判定，`spec_lint` 的 E012 已把
+- `tools/banner_lint.py` 校验源文件横幅的 `# Version:` 与
+  `release/os-release` 的 `VERSION_ID` 一致（B001 有作者横幅却缺版本行、
+  B002 版本陈旧）；配方包版本不在此重复判定，`spec_lint` 的 E012 已把
   展开后的 `Version` 绑到同一个值；
 - `tools/spec_lint.py` 校验 `specs/` 下全部配方（标签集合、
   `airymaxos-` 前缀、`%{?dist}` Release、SPDX 许可证、section 集合、

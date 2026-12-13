@@ -13,8 +13,8 @@
 #      语法错误在构建期才暴露，故与入口同级校验；desktop/xinitrc.d 与
 #      boot/ 额外用 sh -n 校验 POSIX 兼容（前者被 Xsession 以 /bin/sh
 #      source，后者在 chroot 与 initramfs 内以 /bin/sh 执行）；
-#   2. head — 校验源文件横幅的版本号与 release/os-release 的 VERSION_ID 一致
-#      （tools/head_lint.py，H001~H003）；
+#   2. banner — 校验源文件横幅的版本号与 release/os-release 的 VERSION_ID 一致
+#      （tools/banner_lint.py，B001~B002）；
 #   3. spec — 校验 specs/ 下所有 RPM 配方（tools/spec_lint.py，E001~E020）；
 #   4. comps — 校验 comps/ 下包组定义（tools/comps_lint.py，C001~C011），
 #      并在具备 xmllint 时按 comps/comps.dtd 做 DTD 校验；
@@ -96,10 +96,10 @@ check_syntax()
     done
 }
 
-check_head()
+check_banner()
 {
-    echo "== head lint =="
-    python3 tools/head_lint.py
+    echo "== banner lint =="
+    python3 tools/banner_lint.py
 }
 
 check_spec()
@@ -148,7 +148,7 @@ check_tests()
 
 t_start="$(now)"
 seg syntax check_syntax
-seg head check_head
+seg banner check_banner
 seg spec check_spec
 seg comps check_comps
 seg ks check_ks

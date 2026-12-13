@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 # ===========================================================================
-# head_lint.py — 源文件头版本一致性校验
+# banner_lint.py — 源文件横幅版本一致性校验
 #
 # distro 下每个带设计说明横幅的源文件都在头部声明 `# Author:` 与
 # `# Version:`。这两个字段是人工维护的第二份事实：版本号本来只有三个权威
@@ -13,8 +13,11 @@
 # 而构建与验收全绿，漂移不会被任何门禁发现。
 #
 # 本校验把横幅版本绑到发布版本上，让漂移在提交期而不是阅读期暴露：
-#   H001 有作者横幅却缺 `# Version:`（字段少一半，读者无从判断）
-#   H002 `# Version:` 与 release/os-release 的 VERSION_ID 不等
+#   B001 有作者横幅却缺 `# Version:`（字段少一半，读者无从判断）
+#   B002 `# Version:` 与 release/os-release 的 VERSION_ID 不等
+#
+# 编号前缀取 B（banner）而不是 H：`ci/checks/header_lint.py` 判的是文件头
+# 许可证与版权，已占用 H001/H002；两套规则同名同号会让门禁日志无法归因。
 #
 # 配方里的包版本不在这里查：spec_lint 的 E012 已把每个配方的 Version 展开后
 # 与同一个 VERSION_ID 比对，而 airymaxos-release 的 Version 就是
@@ -25,7 +28,7 @@
 # `# Version:` 在这批文件里始终成对出现，单独存在任一都是缺陷。
 #
 # 扫描范围是本仓库自有源码目录（不含 tests/fixture 里被夹具构造的假源文件）。
-# 规则编号 H001~H002 与 tests/tools/test_head_lint.py 一一对应。
+# 规则编号 B001~B002 与 tests/tools/test_banner_lint.py 一一对应。
 # 退出码：0 通过；1 存在问题；2 读取错误。
 #
 # Author: Liren Wang <wangliren@spharx.cn>
@@ -73,8 +76,8 @@ def judge(want: str, lines: list[str]) -> list[Issue]:
     versions = [(i, VERSION.match(l).group(1))
                 for i, l in enumerate(lines, 1) if VERSION.match(l)]
     if author and not versions:
-        found.append(Issue("H001", author, "banner without '# Version:'"))
-    found += [Issue("H002", i, f"banner version {got} != {want}")
+        found.append(Issue("B001", author, "banner without '# Version:'"))
+    found += [Issue("B002", i, f"banner version {got} != {want}")
               for i, got in versions if got != want]
     return found
 
@@ -102,7 +105,7 @@ def main() -> int:
         for issue in judge(want, banner(path)):
             print(f"{path}:{issue.line}: {issue.code} {issue.msg}")
             total += 1
-    print(f"head: {len(files)} file(s), {total} issue(s)")
+    print(f"banner: {len(files)} file(s), {total} issue(s)")
     return 1 if total else 0
 
 
