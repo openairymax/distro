@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 # ===========================================================================
-# ukui_compat.sh — 补齐 ukui 上游服务声明与二进制落点之间的差
+# ukui-compat.sh — 补齐 ukui 上游服务声明与二进制落点之间的差
 #
 # 背景：ukui-interface 的 D-Bus 服务文件把 Exec 写成
 # /usr/libexec/ukui-*server，同一批 RPM 却把二进制装在 /usr/bin。D-Bus 按
@@ -14,7 +14,7 @@
 # 实际存在的 /usr/bin/ukui-*server」推导，只对缺失的入口建链接。上游增删模块
 # 或改名时本脚本自动跟随，不会出现第二份需要同步维护的文件名列表。
 #
-# 用法：ukui_compat.sh [根目录]。根目录参数供门禁在临时树上验证；生产安装由
+# 用法：ukui-compat.sh [根目录]。根目录参数供门禁在临时树上验证；生产安装由
 # %posttrans 无参调用。可重复执行：已存在的路径一律不动，也不覆盖管理员自己
 # 放下的同名文件。
 #

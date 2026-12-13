@@ -40,7 +40,7 @@
 #      桌面双击与终端命令只走这一条入口；
 #  16. 在 %%post/%%postun 内刷新 systemd 单元缓存，在 %%posttrans 内按
 #      该清单启用并启动单元；
-#  17. 部署 ukui_compat.sh 并在 %%posttrans 内补齐 ukui 服务声明与二进制
+#  17. 部署 ukui-compat.sh 并在 %%posttrans 内补齐 ukui 服务声明与二进制
 #      落点之间的差：ukui-interface 的 D-Bus 服务文件写
 #      Exec=/usr/libexec/ukui-*server，二进制却在 /usr/bin，激活时按绝对
 #      路径 execve 失败，控制中心各模块打开即空。清单从实际存在的二进制
@@ -202,7 +202,7 @@ Source68:       10-airymax-listen-reset.conf
 Source69:       20-airymax-listen-run.conf
 Source70:       airy-pkg
 Source71:       airypkg-%{version}.tar.gz
-Source72:       ukui_compat.sh
+Source72:       ukui-compat.sh
 Source73:       airymax-llm.conf
 Source74:       airy-session-choice.service
 Source75:       boot-tui.service
@@ -614,8 +614,8 @@ bash -n %{buildroot}/usr/lib/airymaxos/scripts/boot_watch.sh
 bash -n %{buildroot}/usr/lib/airymaxos/scripts/con.sh
 # ukui 兼容链接的判据是「链接落在 /usr/bin，且重复执行不再新建」。用临时树
 # 验证：对构建机的 /usr/libexec 真建链需要 root，也会污染构建环境。
-test -x %{buildroot}/usr/lib/airymaxos/scripts/ukui_compat.sh
-bash -n %{buildroot}/usr/lib/airymaxos/scripts/ukui_compat.sh
+test -x %{buildroot}/usr/lib/airymaxos/scripts/ukui-compat.sh
+bash -n %{buildroot}/usr/lib/airymaxos/scripts/ukui-compat.sh
 ukui_root="$(mktemp -d)"
 install -d -m 0755 "${ukui_root}/usr/bin"
 # 桩直接写成脚本，不借 `command -v true` 取可执行文件：true 是 shell 内建，
@@ -626,13 +626,13 @@ for ukui_stub in ukui-touchpadserver ukui-mouseserver not-a-ukui-tool; do
     printf '#!/bin/sh\nexit 0\n' > "${ukui_root}/usr/bin/${ukui_stub}"
     chmod 0755 "${ukui_root}/usr/bin/${ukui_stub}"
 done
-bash %{buildroot}/usr/lib/airymaxos/scripts/ukui_compat.sh "${ukui_root}" >/dev/null
+bash %{buildroot}/usr/lib/airymaxos/scripts/ukui-compat.sh "${ukui_root}" >/dev/null
 test "$(readlink "${ukui_root}/usr/libexec/ukui-touchpadserver")" \
     = /usr/bin/ukui-touchpadserver
 test "$(readlink "${ukui_root}/usr/libexec/ukui-mouseserver")" \
     = /usr/bin/ukui-mouseserver
 test ! -e "${ukui_root}/usr/libexec/not-a-ukui-tool"
-test -z "$(bash %{buildroot}/usr/lib/airymaxos/scripts/ukui_compat.sh \
+test -z "$(bash %{buildroot}/usr/lib/airymaxos/scripts/ukui-compat.sh \
     "${ukui_root}")"
 rm -rf "${ukui_root}"
 test "$(bash -c '. %{buildroot}/usr/lib/airymaxos/scripts/ui.sh; ui_total')" = 9
@@ -1131,8 +1131,8 @@ fi
 # 激活即失败，控制中心各模块打开是空的。补齐动作不依赖 systemd 是否在跑：
 # 镜像合成与升级都要落链接，否则新装的机器仍要等一次人工干预。
 %posttrans
-if [ -x /usr/lib/airymaxos/scripts/ukui_compat.sh ]; then
-    /usr/lib/airymaxos/scripts/ukui_compat.sh || :
+if [ -x /usr/lib/airymaxos/scripts/ukui-compat.sh ]; then
+    /usr/lib/airymaxos/scripts/ukui-compat.sh || :
 fi
 if [ -d /run/systemd/system ] && [ -x /usr/lib/airymaxos/scripts/boot_set.sh ]; then
     /usr/lib/airymaxos/scripts/boot_set.sh || :
@@ -1262,6 +1262,10 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sun Dec 13 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-15
+- ukui 兼容脚本改名为 kebab 形式，与 scripts/ 下其余入口同名同形；取源项、
+  安装落点、%%check 断言与 %%posttrans 调用一起更新。载荷路径变化需要新的
+  NEVRA，发行号同步前进到 15。
 * Sat Dec 12 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-14
 - 交付云原生控制面命令行 agentctl：构建入口此前只在传入 AIRY_HDR_ROOT 时
   才加这个目标，而打包构建不传该变量，配方从未编出它，镜像里的云原生命令

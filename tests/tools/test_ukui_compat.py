@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 
 DISTRO = Path(__file__).resolve().parents[2]
-TOOL = DISTRO / "scripts" / "ukui_compat.sh"
+TOOL = DISTRO / "scripts" / "ukui-compat.sh"
 SPEC = DISTRO / "specs" / "airymaxos-system.spec"
 
 
@@ -38,14 +38,14 @@ def run(root: Path) -> subprocess.CompletedProcess:
 class SpecTest(unittest.TestCase):
     def test_installed(self):
         text = SPEC.read_text(encoding="utf-8")
-        self.assertIn("Source72:       ukui_compat.sh", text)
+        self.assertIn("Source72:       ukui-compat.sh", text)
         self.assertIn("%{SOURCE72} %{buildroot}/usr/lib/airymaxos/scripts/",
                       text)
 
     def test_called_on_upgrade(self):
         text = SPEC.read_text(encoding="utf-8")
         post = text.split("\n%posttrans\n")[1].split("%files")[0]
-        self.assertIn("/usr/lib/airymaxos/scripts/ukui_compat.sh || :", post)
+        self.assertIn("/usr/lib/airymaxos/scripts/ukui-compat.sh || :", post)
 
     def test_shipped_by_glob(self):
         files = SPEC.read_text(encoding="utf-8").split("%files")[1]
