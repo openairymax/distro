@@ -32,6 +32,12 @@
 #                       组件同由 XDG autostart 拉起，组件出现时刻彼此相差
 #                       数秒；窗口只给时间，不放宽判据，窗口内仍未出现即
 #                       判负。
+#   AIRYMAX_SMOKE_IME_WAIT  T2 的输入法就绪窗口秒数（默认 120）。ibus 与本
+#                       脚本同阶段由 autostart 拉起，引擎注册与面板握手都在
+#                       会话建立的尾巴上；首启实测出现过 84s 仍未就绪的轮次
+#                       （同一镜像其余五条腿 4s 即就绪）。窗口只放宽等待，
+#                       不放宽判据：超时仍未就绪即负，并连同守护进程实例、
+#                       会话总线地址与引擎清单三条事实落 TAP。
 #
 # 覆盖:
 #   T1  UKUI X11 会话：loginctl 会话属性、ukui-session 进程、X server 可达、
@@ -111,6 +117,7 @@ BID_MAX=64
 T23_SHOWN=8
 START_WAIT="${AIRYMAX_SMOKE_WAIT:-30}"
 BASE_WAIT="${AIRYMAX_SMOKE_BASE_WAIT:-45}"
+IME_WAIT="${AIRYMAX_SMOKE_IME_WAIT:-120}"
 HOSTNAME_WANT="${AIRYMAX_SMOKE_HOST:-airymax-pc}"
 SYSROOT="${AIRYMAX_SMOKE_ROOT:-}"
 
@@ -536,6 +543,20 @@ ime_engine() { # ime_engine — 打印 ibus 全局引擎名，总线不可达时
     ibus engine 2>/dev/null
 }
 
+# ime_diag — 失败现场的三条事实：守护进程实例（含 cmdline）、本会话拿到的
+# 总线地址、引擎清单。三者分开取证，才能区分「没起」「起在别的总线上」与
+# 「起了但引擎没注册」——只看 ibus engine 的退出码无法分辨这三种。
+ime_diag() {
+    local procs addr engines
+
+    procs="$(pgrep -a -x ibus-daemon 2>/dev/null | tr '\n' ';')"
+    printf 'ibus-daemon: %s\n' "${procs:-none}"
+    addr="${DBUS_SESSION_BUS_ADDRESS:-}"
+    printf 'dbus-addr: %s\n' "${addr:-unset}"
+    engines="$(ibus list-engine 2>&1 | head -n 3 | tr '\n' ';')"
+    printf 'engine-list: %s\n' "${engines:-none}"
+}
+
 # T2: 输入法（ibus 守护进程、引擎可达与会话变量）
 t2_ime() {
     need pgrep || return $?
@@ -543,18 +564,21 @@ t2_ime() {
         echo "ibus not installed"
         return 1
     }
-    retry "${START_WAIT}" pgrep -x ibus-daemon || {
+    retry "${IME_WAIT}" pgrep -x ibus-daemon || {
         echo "ibus-daemon not running"
+        ime_diag
         return 1
     }
-    retry "${START_WAIT}" ime_engine || {
+    retry "${IME_WAIT}" ime_engine || {
         echo "ibus engine unavailable"
+        ime_diag
         return 1
     }
     local engine
     engine="$(ime_engine)"
     [ -n "${engine}" ] || {
         echo "ibus engine: empty"
+        ime_diag
         return 1
     }
     expect "${GTK_IM_MODULE:-}" ibus "GTK_IM_MODULE" || return 1

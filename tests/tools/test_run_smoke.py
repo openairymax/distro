@@ -758,6 +758,7 @@ class RunSmokeTest(unittest.TestCase):
             "PYTHONPATH": str(SERVICES),
             "AIRYMAX_SMOKE_WAIT": "0",
             "AIRYMAX_SMOKE_BASE_WAIT": "0",
+            "AIRYMAX_SMOKE_IME_WAIT": "0",
             "AIRYMAX_SMOKE_ROOT": str(self.sysroot),
             "AIRYMAX_SMOKE_BASELINE": str(self.baseline),
         }
@@ -1035,12 +1036,17 @@ class RunSmokeTest(unittest.TestCase):
         res = self.run_smoke(FAKE_PROCS="ukui-session-manager")
         self.assert_fail(res, 2)
         self.assertIn("ibus-daemon not running", res.stdout)
+        # 失败现场必须带走守护进程实例这条事实，否则「没起」与「起了却
+        # 不在本会话总线上」在日志里无法区分。
+        self.assertIn("#   ibus-daemon: none", res.stdout)
 
     def test_ibus_unreachable(self):
         self.tools()
         res = self.run_smoke(FAKE_IBUS="fail")
         self.assert_fail(res, 2)
         self.assertIn("ibus engine unavailable", res.stdout)
+        self.assertIn("dbus-addr:", res.stdout)
+        self.assertIn("engine-list:", res.stdout)
 
     def test_ibus_engine_empty(self):
         self.tools()
@@ -1083,6 +1089,27 @@ class RunSmokeTest(unittest.TestCase):
         timer.start()
         try:
             res = self.run_smoke(AIRYMAX_SMOKE_WAIT="15")
+        finally:
+            timer.cancel()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.summary(res),
+                         {"pass": self.planned(res), "fail": 0})
+
+    def test_ime_window(self):
+        """T2 的等待窗口必须真的放开：引擎晚到仍在窗口内判过。
+
+        aarch64 首启实测出现过 84s 仍未就绪的轮次，窗口若退回 START_WAIT
+        （默认 30），同一镜像会因腿而异给出相反结论。
+        """
+        self.tools()
+        ready = self.root / "ibus.ready"
+        fakes.write(self.bin, "ibus",
+                    "#!/bin/sh\n[ -e '%s' ] || exit 1\n"
+                    "printf 'libpinyin\\n'\n" % ready)
+        timer = threading.Timer(1.5, ready.touch)
+        timer.start()
+        try:
+            res = self.run_smoke(AIRYMAX_SMOKE_IME_WAIT="15")
         finally:
             timer.cancel()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
