@@ -1262,7 +1262,7 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
-* Sun Dec 14 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-16
+* Mon Dec 14 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-16
 - 内核、系统与服务的 C 函数名缩短并清偿超长名，内核镜像与用户态包字节随
   之变化；验收报告脚本把 M1.5 控制面读数升为硬判据。载荷变化需要新的
   NEVRA，发行号同步前进到 16。
