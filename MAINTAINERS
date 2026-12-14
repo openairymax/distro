@@ -1,0 +1,45 @@
+List of maintainers
+===================
+
+distro submodule (AirymaxOS) — RPM spec + ISO compose + ostree delivery.
+Field format inherited from Linux 6.6 MAINTAINERS. See top-level
+agent-linux/MAINTAINERS for field semantics.
+
+	M: *Mail* patches to: FullName <address@domain>
+	R: Designated *Reviewer*: FullName <address@domain>
+	L: *Mailing list* relevant to this area
+	S: *Status*: Supported/Maintained/Odd Fixes/Orphan/Obsolete
+	W: *Web-page* with status/info
+	B: URI for where to file *bugs*
+	T: *SCM* tree type and location (git)
+	F: *Files* and directories wildcard patterns
+	O: *CODEOWNERS* projection: GitHub handle, e.g. @spharx
+	H: *Homologous* agentrt module (IRON-9 v2)
+	V: *Version* baseline declaration
+
+Preferred order: M: R: L: S: W: B: T: F: O: H: V:
+
+For 0.0.5 this submodule is S: Experimental.
+For 1.0.1 this submodule upgrades to S: Pilot.
+
+----------------------------------------------------------------------
+
+AIRYMAXOS DISTRO SUBSYSTEM
+M:	SPHARX Engineering <eng@spharx.cn>
+O:	@spharx
+L:	airymax-system@spharx.cn
+S:	Experimental
+W:	https://github.com/openairymax/distro
+B:	https://github.com/openairymax/distro/issues
+T:	git https://atomgit.com/openairymax/distro.git
+F:	*
+F:	specs/
+F:	ci/
+F:	kickstart/
+F:	comps/
+F:	scripts/
+F:	lockfile/
+F:	release/
+H:	commons
+V:	agent-linux 0.0.5 / Linux 6.6
+License:	AGPL-3.0-or-later OR Apache-2.0
