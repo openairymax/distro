@@ -25,6 +25,9 @@ SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 CODE_SUFFIX = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"}
 FORBID = ("#if 0", "TODO: remove after switch")
 EXC_KEYS = ("path", "language", "reason", "owner", "expires")
+WS_HEAD = re.compile(r"^\[workspace\]", re.M)
+WS_MEMBERS = re.compile(r"^members\s*=\s*\[([^\]]*)\]", re.M)
+QUOTED = re.compile(r'"([^"]+)"')
 
 
 def bad(errs, msg):
@@ -161,6 +164,45 @@ def check_comps(root, doc, errs):
     return present
 
 
+def ws_roots(root):
+    """树内声明了 [workspace] 的 Cargo 根；vendor 与构建产物不算。"""
+    out = []
+    for f in root.rglob("Cargo.toml"):
+        if {"vendor", "target"} & set(f.parts):
+            continue
+        text = f.read_text(encoding="utf-8", errors="replace")
+        if WS_HEAD.search(text):
+            out.append(f.parent)
+    return sorted(out)
+
+
+def ws_members(ws):
+    """按 members 的 glob 展开出真实成员目录（缺 Cargo.toml 的目录不算）。"""
+    text = (ws / "Cargo.toml").read_text(encoding="utf-8", errors="replace")
+    m = WS_MEMBERS.search(text)
+    out = []
+    for pat in QUOTED.findall(m.group(1)) if m else []:
+        out.extend(d for d in sorted(ws.glob(pat))
+                   if (d / "Cargo.toml").is_file())
+    return out
+
+
+def check_cover(root, doc, errs):
+    """工作区成员必须逐个登记。
+
+    漏登记不会让已登记组件失去约束，却会让漏掉的那个 crate 游离在政策之外：
+    它既不查钉版、也不查源码语言，等于政策对它不存在。成员清单从工作区根
+    展开，不依赖政策本身，否则「政策缺一条就少查一条」会自证通过。
+    """
+    declared = {str(c.get("path", "")).rstrip("/")
+                for c in doc.get("components") or []}
+    for ws in ws_roots(root):
+        for d in ws_members(ws):
+            rel = d.relative_to(root).as_posix()
+            if rel not in declared:
+                bad(errs, f"workspace 成员未登记: {rel}")
+
+
 def check_lists(root, doc, errs):
     for item in doc.get("upstream_language") or []:
         check_upstream(root, item, errs)
@@ -191,6 +233,7 @@ def verify(root, allow_pending):
         return 1
     check_top(doc, errs)
     present = check_comps(root, doc, errs)
+    check_cover(root, doc, errs)
     check_lists(root, doc, errs)
     if present and not has_rust_deps(root):
         bad(errs, f"{BUILD_DEPS} 缺少 rust/cargo，无法构建已落地组件")

@@ -9,7 +9,7 @@
 # 必须出现在 legacy 或 exceptions 中，并带复查版本，否则判负。
 # ===========================================================================
 schema: 1
-updated: 2026-11-29
+updated: 2026-12-14
 owner: platform
 
 policy:
@@ -82,6 +82,22 @@ components:
     status: present
     since: 0.0.5
     note: 运行目录套接字的绑定与残留回收；三个守护共用
+  - id: airy-adapters
+    layer: L4
+    language: rust
+    path: system/tui/crates/airy-adapters
+    workspace: system/tui
+    status: present
+    since: 0.0.5
+    note: 四个冻结 --json 契约的消费侧适配；只读字段集，不改契约
+  - id: frame-alloc
+    layer: L4
+    language: rust
+    path: system/tui/crates/frame-alloc
+    workspace: system/tui
+    status: present
+    since: 0.0.5
+    note: QG-08 帧分配判据宿主；全仓唯一 unsafe_code 豁免处，不进发行制品
   - id: desktop-dock
     layer: L3
     language: rust
