@@ -1012,12 +1012,10 @@ t11_loader() {
 
 # T11: EFI 品牌（安装期品牌化把 NVRAM 首选项换成 AirymaxOS，ESP 内是一整套
 # 已签名二级加载器；shim 只从自身目录取同后缀的 grub，缺一即不可引导）
-t11_efi_brand() {
-    local esp="${SYSROOT}/boot/efi/EFI/airymaxos" f out first
-    if [ ! -d "${SYSROOT}/sys/firmware/efi" ]; then
-        echo "non-EFI target: no NVRAM entry to brand"
-        return 0
-    fi
+# 校验 ESP 内二级加载器三件与品牌状态，只读不改 NVRAM。
+t11_files() {
+    local esp="$1" f
+
     t11_loader "${esp}" || {
         echo "${esp}/shim*.efi set is empty or ambiguous$(t11_facts)"
         return 1
@@ -1031,8 +1029,12 @@ t11_efi_brand() {
         echo "efi-brand state missing$(t11_facts)"
         return 1
     }
-    # 只读复核时 NVRAM 属于宿主而非被测系统，到此为止。
-    [ -n "${SYSROOT}" ] && return 0
+}
+
+# 校验 NVRAM 的 BootOrder 首项指向 AirymaxOS。
+t11_order() {
+    local out first
+
     need efibootmgr || return $?
     out=$(efibootmgr 2>/dev/null) || {
         echo "efibootmgr failed$(t11_facts)"
@@ -1045,6 +1047,19 @@ t11_efi_brand() {
             grep "^Boot${first}")$(t11_facts)"
         return 1
     }
+}
+
+t11_efi_brand() {
+    local esp="${SYSROOT}/boot/efi/EFI/airymaxos"
+
+    if [ ! -d "${SYSROOT}/sys/firmware/efi" ]; then
+        echo "non-EFI target: no NVRAM entry to brand"
+        return 0
+    fi
+    t11_files "${esp}" || return 1
+    # 只读复核时 NVRAM 属于宿主而非被测系统，到此为止。
+    [ -n "${SYSROOT}" ] && return 0
+    t11_order
 }
 
 # T12: 免密提权（amuser 交付为空口令，而空口令在 sudo 的 PAM 栈里不是可用
@@ -1351,6 +1366,19 @@ t15_brand_cfg() {
 # 这里只断言它们在装机系统内可直接执行：bench 与 demo 取 --check，observe 取
 # --static --root（只读文件）。obs CLI 以空根触发缺快照路径——token/mem 期望
 # 退出 3，perf 对不存在的报告期望退出 4；有 agent 时数值随负载变化，不进判定。
+# 空根下三个 obs CLI 的缺快照断言：token/mem 得空集，perf 报退出码 4。
+t16_obs_cli() {
+    local tmp="$1"
+
+    if ! want_out '[]' airy-token --root "${tmp}" top --json ||
+        ! want_out '[]' airy-mem --root "${tmp}" top --json ||
+        ! want_rc 4 airy-perf report --input "${tmp}/none.perf.data"; then
+        rm -rf "${tmp}"
+        return 1
+    fi
+    rm -rf "${tmp}"
+}
+
 t16_obs_tools() {
     local out tmp tool
     for tool in airy-bench airy-observe airy-demo airy-token airy-mem airy-perf; do
@@ -1363,13 +1391,7 @@ t16_obs_tools() {
     # 内核按需创建 agents 子树，空根目录就是「还没有 Agent 上报」：入口必须
     # 返回空集而不是错误，把「未创建」当故障会让首装机器上的观测命令全部失败。
     # perf 的报告输入不存在仍是错误，退出码 4。
-    if ! want_out '[]' airy-token --root "${tmp}" top --json ||
-        ! want_out '[]' airy-mem --root "${tmp}" top --json ||
-        ! want_rc 4 airy-perf report --input "${tmp}/none.perf.data"; then
-        rm -rf "${tmp}"
-        return 1
-    fi
-    rm -rf "${tmp}"
+    t16_obs_cli "${tmp}" || return 1
     printf 'bench=ok demo=ok observe=ok token=ok mem=ok perf=ok\n'
 }
 
