@@ -8,13 +8,15 @@
 # 因此 TAP 结论、关键链转发与失败单元记账都只在这里发生。脚本运行于已
 # 登录的图形会话，CI 宿主机没有该环境；这里用 PATH 沙箱提供伪
 # systemd-analyze/systemctl/journalctl，用 TAP 文件与环境变量控制输入，
-# 逐项验证「先转发、后结论」的顺序、前缀原文不改写、取证行数有界，以及
-# 六种结论路径（pass/degraded/tap/timeout/no-session/boot-state）的退出码。
+# 逐项验证「先转发、后结论」的顺序、前缀原文不改写、取证行数有界，M1.5
+# 读数作为硬判据的放行与判负，以及七种结论路径（pass/degraded/tap/m15/
+# timeout/no-session/boot-state）的退出码。
 #
 # Author: Liren Wang <wangliren@spharx.cn>
 # Version: 0.0.5
 # ===========================================================================
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -33,7 +35,80 @@ PROBES = 9
 BOOT_ID = "test-boot"
 PLAN = f"TAP version 14\n1..{PROBES}\n# boot={BOOT_ID}\n"
 GOOD = PLAN + "".join(f"ok {n} - probe {n}\n" for n in range(1, PROBES + 1))
-PASS = GOOD + f"# summary: pass={PROBES} fail=0\n"
+
+
+def m15_probe(**over):
+    doc = {
+        "probe": "airy-probe",
+        "version": "0.0.5",
+        "mode": "status",
+        "tracefs": "/sys/kernel/tracing/instances/agent_trace",
+        "state": "ok",
+        "hint": "取证面完整，十点追踪与三处计数均可用",
+        "readable": 10,
+        "total": 10,
+        "events": [],
+        "missing": [],
+        "channels": [
+            {
+                "name": "policy",
+                "path": "/sys/kernel/security/airy/policy",
+                "mode": "0600",
+                "present": True,
+                "writable": True,
+                "reason": None,
+            },
+            {
+                "name": "agentrt",
+                "path": "/proc/sys/agentrt",
+                "mode": "0555",
+                "present": True,
+                "writable": False,
+                "reason": None,
+            },
+        ],
+        "attempts": [],
+        "stats": {},
+        "samples": [],
+        "witnessed": False,
+    }
+    doc.update(over)
+    return doc
+
+
+def m15_block(probe=None, call=486, wx=637):
+    if isinstance(probe, str):
+        shown = probe
+    else:
+        shown = json.dumps(m15_probe() if probe is None else probe,
+                           ensure_ascii=False)
+    return (
+        "# m15 enable: enabled\n"
+        "# m15 call_arm: armed\n"
+        "# m15 call_run: null -1 14 zero -1 41\n"
+        "# m15 call_entries: # entries-in-buffer/entries-written: "
+        f"{call}/{call}   #P:2\n"
+        "# m15 call_ipc: 0\n"
+        "# m15 call_policy: 1115\n"
+        "# m15 wx_arm: armed\n"
+        "# m15 wx_run: w2x 0 0\n"
+        "# m15 wx_entries: # entries-in-buffer/entries-written: "
+        f"{wx}/{wx}   #P:2\n"
+        "# m15 wx_ipc: 0\n"
+        "# m15 wx_policy: 1049\n"
+        "# m15 restore: restored\n"
+        f"# m15 probe: {shown}\n"
+    )
+
+
+M15 = m15_block()
+
+
+def tap_with(block):
+    return GOOD + block + f"# summary: pass={PROBES} fail=0\n"
+
+
+PASS = tap_with(M15)
 STALE = PASS.replace(f"# boot={BOOT_ID}", "# boot=previous-boot")
 LEGACY = PASS.replace(f"# boot={BOOT_ID}\n", "")
 CHAIN = ("graphical.target @7.178s\n"
@@ -309,6 +384,44 @@ class SmokeReportTest(unittest.TestCase):
         for name, tap in cases.items():
             with self.subTest(name=name):
                 self.assertEqual(self.report(tap=tap).returncode, 1)
+
+    def test_rejects_bad_m15(self):
+        channels = m15_probe()["channels"]
+        ro_policy = [dict(channels[0], writable=False), channels[1]]
+        rw_agentrt = [channels[0], dict(channels[1], writable=True)]
+        no_policy = [dict(channels[1])]
+        no_agentrt = [dict(channels[0])]
+        cases = {
+            "missing block": tap_with(""),
+            "host surface": tap_with("# m15 host: 无 airy 设备面\n"),
+            "probe missing": tap_with(m15_block(probe="missing")),
+            "probe partial": tap_with(m15_block(
+                probe=m15_probe(state="partial"))),
+            "readable short": tap_with(m15_block(
+                probe=m15_probe(readable=9))),
+            "total changed": tap_with(m15_block(
+                probe=m15_probe(total=9))),
+            "call entries zero": tap_with(m15_block(call=0)),
+            "wx entries zero": tap_with(m15_block(wx=0)),
+            "call entries absent": tap_with(M15.replace(
+                "# m15 call_entries:", "# m15 call_missing:")),
+            "policy read-only": tap_with(m15_block(
+                probe=m15_probe(channels=ro_policy))),
+            "agentrt writable": tap_with(m15_block(
+                probe=m15_probe(channels=rw_agentrt))),
+            "policy absent": tap_with(m15_block(
+                probe=m15_probe(channels=no_policy))),
+            "agentrt absent": tap_with(m15_block(
+                probe=m15_probe(channels=no_agentrt))),
+        }
+        for name, tap in cases.items():
+            with self.subTest(name=name):
+                res = self.report(tap=tap)
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertEqual(
+                    self.lines(res, "AIRYMAX-SMOKE-FAIL"),
+                    [f"AIRYMAX-SMOKE-FAIL reason=m15 tap={self.tap}"])
+                self.assertEqual(self.lines(res, "AIRYMAX-SMOKE-PASS"), [])
 
 
 if __name__ == "__main__":

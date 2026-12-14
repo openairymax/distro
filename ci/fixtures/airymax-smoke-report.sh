@@ -31,7 +31,12 @@
 # 产品路径上报，只能由这里给出。记账与取证来自 boot_state.sh，与产品探针
 # 共用同一实现，避免两个观测点对「什么算失败」各持一套语义。
 #
-# 退出码：0 通过；1 失败（超时、单元失败或 TAP 判负）。
+# M1.5 控制面读数是硬判据：TAP 内 `# m15` 行的 airy-probe status --json 必须
+# state=ok、readable=total=10，call 与 wx 两窗 entries-written 均大于 0，
+# policy 通道存在且可写、agentrt 通道存在且只读。设备面缺失、读数缺失或
+# 任一不成立即判负（reason=m15），不再只作为注释随附。
+#
+# 退出码：0 通过；1 失败（超时、单元失败、TAP 或 M1.5 判负）。
 # ===========================================================================
 set -uo pipefail
 
@@ -121,6 +126,59 @@ verdict()
     ! grep -qE '^# summary: .*fail=[1-9]' "${TAP}"
 }
 
+# M1.5 读数取自 runner 在同一次开机写出的注释行。JSON 形状与关键字由探针
+# 契约固定；这里只判收敛后的读数，不复制探针的十条事件名，也不把解析失败
+# 当成没这回事：任何一种读不到都按判负处理。
+m15_ok()
+{
+    python3 - "${TAP}" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+rows = {}
+for line in Path(sys.argv[1]).read_text(encoding="utf-8",
+                                         errors="replace").splitlines():
+    if not line.startswith("# m15 "):
+        continue
+    key, sep, val = line[len("# m15 "):].partition(":")
+    if sep:
+        rows[key] = val.strip()
+
+
+def written(key):
+    hit = re.search(r"entries-written:\s*\d+\s*/\s*(\d+)",
+                    rows.get(key, ""))
+    return int(hit.group(1)) if hit else 0
+
+
+try:
+    probe = json.loads(rows.get("probe", ""))
+except ValueError:
+    sys.exit(1)
+if not isinstance(probe, dict):
+    sys.exit(1)
+
+chans = {row.get("name"): row for row in probe.get("channels", [])
+         if isinstance(row, dict)}
+policy = chans.get("policy", {})
+agentrt = chans.get("agentrt", {})
+ok = (
+    probe.get("state") == "ok"
+    and probe.get("readable") == 10
+    and probe.get("total") == 10
+    and written("call_entries") > 0
+    and written("wx_entries") > 0
+    and policy.get("present") is True
+    and policy.get("writable") is True
+    and agentrt.get("present") is True
+    and agentrt.get("writable") is False
+)
+sys.exit(0 if ok else 1)
+PY
+}
+
 emit_tap()
 {
     local line
@@ -171,6 +229,7 @@ main()
     boot_chain
     boot_health || { conclude degraded; return 1; }
     verdict || { conclude tap; return 1; }
+    m15_ok || { conclude m15; return 1; }
     con_put "AIRYMAX-SMOKE-PASS tap=${TAP}"
     return 0
 }
