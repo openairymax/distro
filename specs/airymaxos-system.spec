@@ -1262,6 +1262,10 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Sun Dec 14 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-16
+- 内核、系统与服务的 C 函数名缩短并清偿超长名，内核镜像与用户态包字节随
+  之变化；验收报告脚本把 M1.5 控制面读数升为硬判据。载荷变化需要新的
+  NEVRA，发行号同步前进到 16。
 * Sun Dec 13 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-15
 - ukui 兼容脚本改名为 kebab 形式，与 scripts/ 下其余入口同名同形；取源项、
   安装落点、%%check 断言与 %%posttrans 调用一起更新。载荷路径变化需要新的
