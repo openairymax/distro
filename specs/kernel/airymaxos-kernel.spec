@@ -313,7 +313,7 @@ clang -g -O2 -target bpf -I %{ksrc}/_uapi/include -I %{ksrc}/tools/lib \
 # 依赖不可满足而无法安装（实测 tools 子包依赖 libpython3.12 与
 # libLLVM.so.18.1，而目标机是 libstdc++ 12 / OpenSSL 3.0 / elfutils 0.190）。
 # perf 不启用 python/perl 脚本扩展；bpftool 关闭 LLVM 反汇编特性，
-# 其余 btf/prog/map 能力不依赖 LLVM。%check 禁止这两类依赖回流。
+# 其余 btf/prog/map 能力不依赖 LLVM。检查阶段禁止这两类依赖回流。
 make -C tools/perf %{?_smp_mflags} NO_LIBPYTHON=1 NO_LIBPERL=1
 make -C tools/bpf/bpftool %{?_smp_mflags} LLVM_CONFIG=/bin/false
 %endif
