@@ -312,10 +312,15 @@ clang -g -O2 -target bpf -I %{ksrc}/_uapi/include -I %{ksrc}/tools/lib \
 # 或 libLLVM 18，产物会带上目标机没有的 DT_NEEDED，包在 285H 上因
 # 依赖不可满足而无法安装（实测 tools 子包依赖 libpython3.12 与
 # libLLVM.so.18.1，而目标机是 libstdc++ 12 / OpenSSL 3.0 / elfutils 0.190）。
-# perf 不启用 python/perl 脚本扩展；bpftool 关闭 LLVM 反汇编特性，
-# 其余 btf/prog/map 能力不依赖 LLVM。检查阶段禁止这两类依赖回流。
+# perf 不启用 python/perl 脚本扩展。bpftool 只保留 libcap 与 CO-RE 探测：
+# 特性探测的「全特性」捷径会把 llvm/libbfd 一并记为可用，单改 LLVM_CONFIG
+# 拦不住它，随后代码按 HAVE_LLVM_SUPPORT 编译却拿不到头文件而中断；即便
+# 编过也会链上构建机的 libbfd，与目标机 binutils 的 soname 不一致。显式列出
+# FEATURE_TESTS 让 llvm 与 libbfd 都走「未探测」分支，反汇编能力按设计缺席，
+# 其余 btf/prog/map 能力不依赖它们。检查阶段禁止这些宿主运行库回流。
 make -C tools/perf %{?_smp_mflags} NO_LIBPYTHON=1 NO_LIBPERL=1
-make -C tools/bpf/bpftool %{?_smp_mflags} LLVM_CONFIG=/bin/false
+make -C tools/bpf/bpftool %{?_smp_mflags} \
+    FEATURE_TESTS='clang-bpf-co-re libcap'
 %endif
 
 %install
@@ -586,7 +591,7 @@ fi
 assert_file %{ksrc}/tools/perf/perf
 assert_file %{ksrc}/tools/bpf/bpftool/bpftool
 for tool in %{ksrc}/tools/perf/perf %{ksrc}/tools/bpf/bpftool/bpftool; do
-    if readelf -d "${tool}" | grep -qE 'libpython|libLLVM'; then
+    if readelf -d "${tool}" | grep -qE 'libpython|libLLVM|libbfd'; then
         printf 'check: %s 依赖构建机独有的运行库\n' "${tool}" >&2
         exit 1
     fi

@@ -1266,8 +1266,9 @@ fi
 
 %changelog
 * Tue Dec 15 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-19
-- 内核配置断言补齐 Landlock，perf/bpftool 构建禁用 Python、Perl 与
-  LLVM 探测以免带入目标机缺失的运行库，内核注释不再触发静态检查；
+- 内核配置断言补齐 Landlock，perf/bpftool 构建禁用 Python、Perl、
+  LLVM 与 libbfd 探测以免带入目标机缺失的运行库，内核注释不再触发
+  静态检查；
   会话脚本优先采用调用方覆盖目录并修正配置缺省形式；系统包安装即
   重放会话 tmpfiles 并断言 Agent 工作目录存在。载荷变化需要新的
   NEVRA，发行号同步前进到 19。
