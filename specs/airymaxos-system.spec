@@ -749,6 +749,8 @@ grep -qxF 'd /var/lib/airy-llm 0755 airy airy -' \
 test -f %{buildroot}%{_tmpfilesdir}/airymax-session.conf
 grep -qxF 'd /run/airymaxos/tui 0755 amuser amuser -' \
     %{buildroot}%{_tmpfilesdir}/airymax-session.conf
+grep -qxF 'd /var/lib/airy/agents 0755 airy airy -' \
+    %{buildroot}%{_tmpfilesdir}/airymax-session.conf
 grep -qxF 'ConditionPathExists=/var/lib/airy-llm/manifest.json' \
     %{buildroot}%{_unitdir}/airy-llm.service
 grep -qxF 'Slice=airymax-agent.slice' \
@@ -1109,6 +1111,7 @@ exit 0
 %post
 if command -v systemd-tmpfiles >/dev/null 2>&1; then
     systemd-tmpfiles --create %{_tmpfilesdir}/airymax-llm.conf \
+        %{_tmpfilesdir}/airymax-session.conf \
         >/dev/null 2>&1 || :
 fi
 if command -v systemctl >/dev/null 2>&1; then
