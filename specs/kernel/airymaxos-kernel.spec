@@ -308,8 +308,14 @@ clang -g -O2 -target bpf -I %{ksrc}/_uapi/include -I %{ksrc}/tools/lib \
     -fdebug-prefix-map=%{ksrc}=. -fdebug-prefix-map=%{_sourcedir}=. \
     -c %{SOURCE1} -o %{ksrc}/airy_probe.bpf.o
 %if %{native}
-make -C tools/perf %{?_smp_mflags}
-make -C tools/bpf/bpftool %{?_smp_mflags}
+# 目标机与构建机的运行库版本并不相同：构建机若自动探测到 python3.12
+# 或 libLLVM 18，产物会带上目标机没有的 DT_NEEDED，包在 285H 上因
+# 依赖不可满足而无法安装（实测 tools 子包依赖 libpython3.12 与
+# libLLVM.so.18.1，而目标机是 libstdc++ 12 / OpenSSL 3.0 / elfutils 0.190）。
+# perf 不启用 python/perl 脚本扩展；bpftool 关闭 LLVM 反汇编特性，
+# 其余 btf/prog/map 能力不依赖 LLVM。%check 禁止这两类依赖回流。
+make -C tools/perf %{?_smp_mflags} NO_LIBPYTHON=1 NO_LIBPERL=1
+make -C tools/bpf/bpftool %{?_smp_mflags} LLVM_CONFIG=/bin/false
 %endif
 
 %install
@@ -430,6 +436,9 @@ assert_file()
 }
 
 assert_cfg 'CONFIG_SECURITY=y'
+# Landlock 沙箱前置（P-19/CA-076）：CONFIG_LSM 里早已列出 landlock，但
+# 缺这一项时内核根本不编入 Landlock，装机后 airy-landlock 只能报 abi=0。
+assert_cfg 'CONFIG_SECURITY_LANDLOCK=y'
 assert_cfg 'CONFIG_SECURITY_AIRY=y'
 assert_cfg 'CONFIG_AIRY_SYSCALL=y'
 assert_cfg 'CONFIG_AIRY_COREKERN=y'
@@ -576,6 +585,12 @@ fi
 %if %{native}
 assert_file %{ksrc}/tools/perf/perf
 assert_file %{ksrc}/tools/bpf/bpftool/bpftool
+for tool in %{ksrc}/tools/perf/perf %{ksrc}/tools/bpf/bpftool/bpftool; do
+    if readelf -d "${tool}" | grep -qE 'libpython|libLLVM'; then
+        printf 'check: %s 依赖构建机独有的运行库\n' "${tool}" >&2
+        exit 1
+    fi
+done
 %endif
 
 %post core
