@@ -656,8 +656,9 @@ grep -qxF 'Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin' \
 test "$(grep -cF '[Install]' \
     %{buildroot}%{_unitdir}/airymax-ukui-search-systemdbus.service)" -eq 0
 # 会话目录是四个调用方共用的唯一入口；判据读不到它时必须回落到同一路径，
-# 因此这里断言的是「值与判据里的缺省一致」，不是任意一个非空值。
-grep -qxF 'AIRY_SESSION_DIR=/run/airymaxos/session' \
+# 因此这里断言的是「缺省值与判据里的回落值一致」，并且配置只提供缺省、不
+# 覆盖调用方显式传入的环境变量。
+grep -qxF 'AIRY_SESSION_DIR="${AIRY_SESSION_DIR:-/run/airymaxos/session}"' \
     %{buildroot}%{_sysconfdir}/airymaxos/session.conf
 # 首启音频初始化：条件取反写错（少了 !）会让每次启动都重设音量，把用户
 # 调好的值抹掉，而这在服务状态里看不出来；触发点写错则单元永不执行，症状

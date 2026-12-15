@@ -26,10 +26,13 @@
 # ===========================================================================
 set -u
 
+# 显式环境变量优先于配置文件：打包期校验与调用方用环境覆盖状态目录，先记下
+# 覆盖值，避免已安装机器上的配置把它冲掉。
+_env_dir="${AIRY_SESSION_DIR:-}"
 CONF=/etc/airymaxos/session.conf
 # shellcheck disable=SC1090
 [ -r "${CONF}" ] && . "${CONF}"
-DIR="${AIRY_SESSION_DIR:-/run/airymaxos/session}"
+DIR="${_env_dir:-${AIRY_SESSION_DIR:-/run/airymaxos/session}}"
 
 want="${1:-}"
 unit="${2:-session}"

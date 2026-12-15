@@ -26,12 +26,13 @@
 # ===========================================================================
 set -u
 
-DIR=/run/airymaxos/session
+# 显式环境变量优先于配置文件，先记下覆盖值再载入配置。
+_env_dir="${AIRY_SESSION_DIR:-}"
 CONF=/etc/airymaxos/session.conf
 
 # shellcheck disable=SC1090  # 部署期路径，构建机上不存在该文件
 [ -r "$CONF" ] && . "$CONF"
-: "${AIRY_SESSION_DIR:=$DIR}"
+AIRY_SESSION_DIR="${_env_dir:-${AIRY_SESSION_DIR:-/run/airymaxos/session}}"
 
 state=$(systemctl is-system-running 2>/dev/null)
 case "$state" in
