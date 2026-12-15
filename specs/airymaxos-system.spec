@@ -1265,6 +1265,12 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Tue Dec 15 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-19
+- 内核配置断言补齐 Landlock，perf/bpftool 构建禁用 Python、Perl 与
+  LLVM 探测以免带入目标机缺失的运行库，内核注释不再触发静态检查；
+  会话脚本优先采用调用方覆盖目录并修正配置缺省形式；系统包安装即
+  重放会话 tmpfiles 并断言 Agent 工作目录存在。载荷变化需要新的
+  NEVRA，发行号同步前进到 19。
 * Mon Dec 14 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-16
 - 内核、系统与服务的 C 函数名缩短并清偿超长名，内核镜像与用户态包字节随
   之变化；验收报告脚本把 M1.5 控制面读数升为硬判据。载荷变化需要新的
