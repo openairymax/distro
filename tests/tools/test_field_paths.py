@@ -4,11 +4,11 @@
 # ===========================================================================
 # test_field_paths.py — 实机取证驱动的安装态路径形态回归
 #
-# ci/run-field.sh 按自身位置求采集器路径（${SELF_DIR}/tools/…），而仓库里
-# 没有 ci/tools 这一层：采集器住在父仓 ci/tools。于是「能跑」这件事只由安装
-# 清单的落盘形状决定——验收片段把它们装到 ci/run-field.sh 与 ci/tools/*.sh，
-# run-image-ci 再把四个源文件注入 /run/install/repo。三处任意一处挪动层级，
-# 驱动都只会在目标机首启时以「缺少采集器」失败，而 CI 全绿。
+# ci/suites/distro/run-field.sh 按自身位置求采集器路径（${SELF_DIR}/tools/…），
+# 而套件目录里没有 tools/ 这一层：采集器住在父仓 ci/tools。于是「能跑」这件事
+# 只由安装清单的落盘形状决定——验收片段把它们装到 ci/run-field.sh 与
+# ci/tools/*.sh，run-image-ci 再把四个源文件注入 /run/install/repo。三处任意
+# 一处挪动层级，驱动都只会在目标机首启时以「缺少采集器」失败，而 CI 全绿。
 #
 # 本文件把三处声明对账：驱动里的相对路径、验收片段的落盘路径、注入清单的源
 # 文件。四者只允许一种组合，且自启项必须指向驱动真正的落盘位置。
@@ -23,11 +23,12 @@ import unittest
 from pathlib import Path
 
 DISTRO = Path(__file__).resolve().parents[2]
-CI = DISTRO / "ci"
+PARENT_CI = DISTRO.parent / "ci"
+CI = PARENT_CI / "suites" / "distro"
 KICK = CI / "kickstart" / "acceptance.part"
 DRIVER = CI / "run-field.sh"
 IMAGE = CI / "run-image-ci.sh"
-PARENT_CI = DISTRO.parent / "ci"
+ADDS = re.compile(r'ADDS\+=\("\$\{(SUITE_DIR|CI_ROOT)\}"?/([^"]+)"\)')
 
 INSTALL = re.compile(
     r'install -m \d+ /run/install/repo/(\S+)[\s\\]+"\$\{root\}([^"]+)"')
@@ -43,12 +44,10 @@ def installed():
 
 def added():
     """返回 run-image-ci 注入清单里 ci/ 相关源文件的仓库内路径。"""
+    roots = {"SUITE_DIR": CI, "CI_ROOT": PARENT_CI}
     text = IMAGE.read_text(encoding="utf-8")
-    return {
-        posixpath.normpath(str(DISTRO) + m)
-        for m in re.findall(r'ADDS\+=\("\$\{DISTRO_ROOT\}(/[^"]+)"\)', text)
-        if "/ci/" in m
-    }
+    return {posixpath.normpath(str(roots[token] / rel))
+            for token, rel in ADDS.findall(text)}
 
 
 class FieldPathTest(unittest.TestCase):

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 # ===========================================================================
-# test_run_smoke.py — ci/run-smoke.sh 契约回归测试
+# test_run_smoke.py — ci/suites/distro/run-smoke.sh 契约回归测试
 #
 # 冒烟脚本必须在已登录的 UKUI 桌面会话内运行，CI 宿主机不具备该环境。
 # 脚本对外契约是：TAP 计划、逐项探测的判定，以及“探测工具缺失即失败”
@@ -52,7 +52,8 @@ def obs_bins():
     return out
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "ci" / "run-smoke.sh"
+REPO = Path(__file__).resolve().parents[3]
+SCRIPT = REPO / "ci" / "suites" / "distro" / "run-smoke.sh"
 DESKTOP = Path(__file__).resolve().parents[2] / "desktop"
 SERVICES = Path(__file__).resolve().parents[3] / "system" / "services"
 OBS = Path(__file__).resolve().parents[3] / "system" / "obs"

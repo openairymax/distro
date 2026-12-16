@@ -27,8 +27,8 @@
 # 失败一律 return 0（登录流程必须继续）。编号大于 70：输入法环境定完之后
 # 再落判据；本段不做任何 IO 等待。
 #
-# SSoT: distro/ci/baseline/session-baseline.txt 的 gate 判据与本文同源；
-#       distro/ci/run-smoke.sh 的 T30 断言抑制条目与硬件状态一致。
+# SSoT: ci/suites/distro/baseline/session-baseline.txt 的 gate 判据与本文同源；
+#       ci/suites/distro/run-smoke.sh 的 T30 断言抑制条目与硬件状态一致。
 # ===========================================================================
 
 [ -n "${HOME:-}" ] || return 0

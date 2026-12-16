@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 # ===========================================================================
-# fw-exempt.txt —— 构建期固件预演（distro/ci/fw-preflight.sh）的豁免表
+# fw-exempt.txt —— 构建期固件预演（ci/suites/distro/fw-preflight.sh）的豁免表
 #
 # 一行一条：<名字通配> <原因>。命中的缺件不计入 miss（该架构判为通过），
 # 但每一条都会以 `exempt name=... reason=...` 打在日志里，并在后面的

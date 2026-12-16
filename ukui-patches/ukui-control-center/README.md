@@ -52,4 +52,4 @@ src.rpm，成员内容随之被传递固定。
 
 1. 更新本目录 spec 的 `Version`/`Release` 与 `source-rpm` 摘要；
 2. 逐个 rebase 上游补丁，失败的补丁随新 src.rpm 一并替换，不保留死补丁；
-3. 复跑 `distro/ci/run-image-ci.sh` 的 RPM 段与装机冒烟。
+3. 复跑 `ci/suites/distro/run-image-ci.sh` 的 RPM 段与装机冒烟。

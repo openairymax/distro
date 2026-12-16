@@ -5,7 +5,7 @@
 # build-rpms.sh — AirymaxOS RPM 批量构建驱动
 #
 # 用法与产出见 usage()。约束：--out 必须在源码区之外（0.0.3 任务方案
-# §3.1）；配方须先通过 ci/run-lint.sh；跨架构构建由 mock profile 承担。
+# §3.1）；配方须先通过 ci/suites/distro/run-lint.sh；跨架构构建由 mock profile 承担。
 #
 # 配方可用 `# spec-lint: source-bundle <相对配方目录的路径>` 声明整目录交付，
 # 驱动在 staging 阶段把该目录打成确定性归档（<目录名>-<Version>.tar.gz），

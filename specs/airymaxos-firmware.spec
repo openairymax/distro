@@ -48,7 +48,7 @@ Source0:        fw-manifest.txt
 # 判定与修复各用一份口径。
 Source1:        fw-flat.sh
 # 豁免台账：驱动会请求、但本版硬件矩阵不支持的器件。生成器在补入口时读它，
-# 构建期预演（distro/ci/fw-preflight.sh）透传同一份文件。若只把它留在源码
+# 构建期预演（ci/suites/distro/fw-preflight.sh）透传同一份文件。若只把它留在源码
 # 树里，装机期就没有「不支持」与「缺件」的分界，107 条 Wi-Fi 7 家族的请求名
 # 会被计成缺件——0.0.4 验收 run 42960420278 的 T26 就是这么红的。
 Source2:        fw-exempt.txt

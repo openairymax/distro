@@ -8,7 +8,7 @@
 # 的验收口径是「本轮结果不劣于基线 ×1.2」，这要求两个动作分离：先在目标
 # 机上把基线记下来，再在每次回归时用同一口径的数字比较。
 #
-# 测量本身不在这里重写。记录时调用 ci/rt-accept.sh，比较时只读两份
+# 测量本身不在这里重写。记录时调用 ci/suites/distro/rt-accept.sh，比较时只读两份
 # JSON。两处若各自实现一遍 cyclictest 参数与阈值，口径必然漂移，回归判定
 # 就会变成「换了个脚本就变绿」。
 #
@@ -43,7 +43,8 @@ SCHEMA = 1
 EINVAL = 2
 ENOCMP = 3
 EBLOCK = 4
-GATE = Path(__file__).resolve().parents[2] / "ci" / "rt-accept.sh"
+GATE = (Path(__file__).resolve().parents[2].parent / "ci" / "suites" /
+        "distro" / "rt-accept.sh")
 
 
 class Probe(Exception):

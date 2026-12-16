@@ -45,8 +45,10 @@ from lint_common import Issue, emit_all, emit_if
 
 ROOT = Path(__file__).resolve().parent.parent
 OS_REL = ROOT / "release" / "os-release"
-SCAN = ("specs", "tools", "scripts", "ci", "boot", "desktop", "firmware",
+SCAN = ("specs", "tools", "scripts", "boot", "desktop", "firmware",
         "kickstart", "login", "network", "ostree")
+# CI 套件已集中到管理仓 ci/suites/distro/，横幅规则仍覆盖这些源文件。
+SUITE = ROOT.parent / "ci" / "suites" / "distro"
 SUFFIX = (".py", ".sh", ".spec")
 # 横幅位于文件头，设计说明最长的一份也不足 80 行；再往后找会开始命中正文里的
 # 示例注释，把「文档里提到的版本」当成声明值。
@@ -112,6 +114,8 @@ def sources() -> list[Path]:
         base = ROOT / name
         if base.is_dir():
             files += scan_tree(base)
+    if SUITE.is_dir():
+        files += scan_tree(SUITE)
     return files
 
 

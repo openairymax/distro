@@ -80,4 +80,4 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
 
 1. 更新本目录 spec 的 `Version`/`Release` 与 `source-rpm` 摘要；
 2. 逐个 rebase 上游补丁与 `Patch300`，失效补丁随新 src.rpm 替换，不保留死补丁；
-3. 复跑 `distro/ci/run-image-ci.sh` 的 RPM 段与装机冒烟，确认 T23/T24 全绿。
+3. 复跑 `ci/suites/distro/run-image-ci.sh` 的 RPM 段与装机冒烟，确认 T23/T24 全绿。

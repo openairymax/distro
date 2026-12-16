@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 # ===========================================================================
-# test_run_field.py — ci/run-field.sh 的静止等待与失败取证回归测试
+# test_run_field.py — ci/suites/distro/run-field.sh 的静止等待与失败取证回归测试
 #
 # 驱动运行在已登录的图形会话里，CI 宿主没有该环境。这里把驱动与伪采集器
 # 复制进临时目录（采集器路径按驱动自身位置求值），在 PATH 沙箱里提供伪
@@ -29,7 +29,7 @@ from pathlib import Path
 import fakes
 
 DISTRO = Path(__file__).resolve().parents[2]
-DRIVER = DISTRO / "ci" / "run-field.sh"
+DRIVER = DISTRO.parent / "ci" / "suites" / "distro" / "run-field.sh"
 CASES = ("probe-stale", "render-slow", "tty-small", "display-zh")
 BASH = shutil.which("bash") or "/bin/bash"
 

@@ -24,7 +24,7 @@ distro 子仓负责 AirymaxOS 发行镜像的组装层，只保存配方与配�
 - `ostree/`：rpm-ostree 组装定义
 - `release/`：发行身份唯一事实源（`os-release`、`motd`）
 - `boot/`、`scripts/`、`tools/`：启动品牌、镜像组装驱动与静态检查器
-- `ci/`、`tests/`：静态门禁、冒烟矩阵与规则回归测试
+- `tests/`：规则回归测试；静态门禁、冒烟矩阵与镜像入口集中到管理仓 `ci/suites/distro/`
 - `ukui-patches/`：零补丁策略保留目录
 
 ## 2. 开发环境要求
@@ -46,8 +46,8 @@ distro 子仓负责 AirymaxOS 发行镜像的组装层，只保存配方与配�
 ## 3. 静态门禁与测试
 
 ```bash
-ci/run-lint.sh            # 完整静态门禁（七段，含工具回归测试）
-ci/run-lint.sh --no-tests # 仅前六段静态校验
+../ci/suites/distro/run-lint.sh            # 完整静态门禁（七段，含工具回归测试）
+../ci/suites/distro/run-lint.sh --no-tests # 仅前六段静态校验
 ```
 
 门禁与测试约定：
@@ -58,7 +58,7 @@ ci/run-lint.sh --no-tests # 仅前六段静态校验
   `preset_lint.py` 分别校验横幅版本、RPM 配方、包组、kickstart 与 systemd
   启用边界
 - `tests/tools/` 为规则与构建驱动的回归测试，统一使用 Python 标准库
-  `unittest`，通过 `python3 ci/par_tests.py` 并行执行
+  `unittest`，通过 `python3 ../ci/suites/distro/par_tests.py` 并行执行
 - 安装验证入口：`scripts/install-test.sh --iso PATH [--runs 3]`（需在发布
   工作区具备 QEMU 工具链）
 
@@ -108,8 +108,8 @@ Signed-off-by: Your Name <your.email@example.com>
 
 ## 7. 审查流程
 
-1. 提交 PR 并确保 `ci/run-lint.sh` 全段通过
-2. CI 运行静态门禁与镜像门禁（`ci/run-image-ci.sh`）
+1. 提交 PR 并确保 `../ci/suites/distro/run-lint.sh` 全段通过
+2. CI 运行静态门禁与镜像门禁（`ci/suites/distro/run-image-ci.sh`）
 3. 至少一名维护者审批
 4. 合并前确认构建产物未污染源码区
 

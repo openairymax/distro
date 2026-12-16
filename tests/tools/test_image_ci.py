@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 # ===========================================================================
-# test_image_ci.py — ci/run-image-ci.sh 契约回归测试
+# test_image_ci.py — ci/suites/distro/run-image-ci.sh 契约回归测试
 #
 # 编排器的价值在于把五个阶段串成单一门禁：任何一段失败都必须让整体
 # 退出码非零，跳过必须显式可见。这里用 PATH 沙箱替代 QEMU 与镜像工具，
@@ -22,8 +22,10 @@ from pathlib import Path
 
 import fakes
 
-SCRIPT = Path(__file__).resolve().parents[2] / "ci" / "run-image-ci.sh"
-DISTRO = SCRIPT.parent.parent
+REPO = Path(__file__).resolve().parents[3]
+DISTRO = Path(__file__).resolve().parents[2]
+SUITE = REPO / "ci" / "suites" / "distro"
+SCRIPT = SUITE / "run-image-ci.sh"
 BASH = shutil.which("bash") or "/bin/bash"
 BASE_ISO = DISTRO / "kickstart" / "airymaxos-minimal.ks"
 
@@ -451,10 +453,11 @@ class MediaArgsTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.distro = self.root / "src" / "agent-linux" / "distro"
-        (self.distro / "ci").mkdir(parents=True)
+        self.suite = self.root / "src" / "agent-linux" / "ci" / "suites" / "distro"
+        self.suite.mkdir(parents=True)
         libs = self.distro / "scripts" / "lib"
         libs.mkdir(parents=True)
-        shutil.copy2(SCRIPT, self.distro / "ci" / "run-image-ci.sh")
+        shutil.copy2(SCRIPT, self.suite / "run-image-ci.sh")
         for name in LIB_SH:
             shutil.copy2(DISTRO / "scripts" / "lib" / name, libs / name)
         self.write("build-rpms.sh", FAKE_BUILD)
@@ -477,7 +480,7 @@ class MediaArgsTest(unittest.TestCase):
         path.chmod(0o755)
 
     def test_build_dirs_exclude_work_tree(self):
-        script = self.distro / "ci" / "run-image-ci.sh"
+        script = self.suite / "run-image-ci.sh"
         env = {"PATH": str(self.bin), "HOME": str(self.root),
                "ARGS_LOG": str(self.args)}
         res = subprocess.run(
@@ -504,7 +507,7 @@ class MediaArgsTest(unittest.TestCase):
         env = {"PATH": str(self.bin), "HOME": str(self.root),
                "ARGS_LOG": str(self.args)}
         return subprocess.run(
-            [BASH, str(self.distro / "ci" / "run-image-ci.sh"),
+            [BASH, str(self.suite / "run-image-ci.sh"),
              "--out", str(self.out), "--profile", "desktop",
              "--iso-base", str(self.base), "--skip-install",
              "--kernel-rpms", str(rpms), *args],
@@ -539,7 +542,7 @@ class MediaArgsTest(unittest.TestCase):
         self.assertEqual(self.run_reuse(self.root / "gone").returncode, 5)
 
     def test_closure_follows_profile(self):
-        script = self.distro / "ci" / "run-image-ci.sh"
+        script = self.suite / "run-image-ci.sh"
         env = {"PATH": str(self.bin), "HOME": str(self.root)}
         cases = (("desk", ("--profile", "desktop"), True),
                  ("mini", (), False),
@@ -566,22 +569,29 @@ class MediaArgsTest(unittest.TestCase):
 class AcceptFixtureTest(unittest.TestCase):
     """accept_ks 声明的载荷必须全部由验收夹具装进目标系统。"""
 
-    ADD = re.compile(r'ADDS\+=\("\$\{DISTRO_ROOT\}/(ci/[^"]+)"\)')
+    ADD = re.compile(
+        r'ADDS\+=\("\$\{(SUITE_DIR|CI_ROOT)\}/([^"]+)"\)')
     COPY = re.compile(r"/run/install/repo/(\S+)")
     NEED = re.compile(r"\$\{SELF_DIR\}/([A-Za-z0-9._/-]+)")
     INSTALL = re.compile(
         r"install -m \d+ /run/install/repo/(\S+) \\\n"
         r'\s+"\$\{root\}/usr/lib/airymaxos/ci/([^"]+)"')
 
+    def adds(self):
+        """把 ADDS 行还原成仓库内真实路径。"""
+        roots = {"SUITE_DIR": SUITE, "CI_ROOT": REPO / "ci"}
+        text = SCRIPT.read_text(encoding="utf-8")
+        return [roots[token] / rel
+                for token, rel in self.ADD.findall(text)]
+
     def test_payload_installed(self):
-        part = DISTRO / "ci" / "kickstart" / "acceptance.part"
-        adds = self.ADD.findall(SCRIPT.read_text(encoding="utf-8"))
-        self.assertTrue(adds, "accept_ks 未声明任何载荷")
+        part = SUITE / "kickstart" / "acceptance.part"
+        paths = self.adds()
+        self.assertTrue(paths, "accept_ks 未声明任何载荷")
         copied = set(self.COPY.findall(part.read_text(encoding="utf-8")))
         # mkksiso -a 按 basename 落到 ISO 根：文件即原名，目录保留其名。
         want = set()
-        for rel in adds:
-            path = DISTRO / rel
+        for path in paths:
             name = path.name
             if path.is_dir():
                 want |= {f"{name}/{p.name}" for p in path.iterdir()
@@ -600,12 +610,11 @@ class AcceptFixtureTest(unittest.TestCase):
         失败；安装落点还必须与读取点同构，否则文件在而路径不对，判据同样
         失效。
         """
-        part = DISTRO / "ci" / "kickstart" / "acceptance.part"
+        part = SUITE / "kickstart" / "acceptance.part"
         rels = set(self.NEED.findall(
-            (DISTRO / "ci" / "run-smoke.sh").read_text(encoding="utf-8")))
+            (SUITE / "run-smoke.sh").read_text(encoding="utf-8")))
         self.assertIn("baseline/err-budget", rels)
-        adds = {Path(rel).name
-                for rel in self.ADD.findall(SCRIPT.read_text(encoding="utf-8"))}
+        adds = {p.name for p in self.adds()}
         dest = dict(self.INSTALL.findall(part.read_text(encoding="utf-8")))
         for rel in sorted(rels):
             name = Path(rel).name

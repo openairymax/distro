@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 
 DISTRO = Path(__file__).resolve().parents[2]
+SUITE = DISTRO.parent / "ci" / "suites" / "distro"
 FW_SPEC = DISTRO / "specs" / "airymaxos-firmware.spec"
 KERNEL_SPEC = DISTRO / "specs" / "kernel" / "airymaxos-kernel.spec"
 MANIFEST = DISTRO / "firmware" / "fw-manifest.txt"
@@ -173,8 +174,8 @@ class FirmwareContractTest(unittest.TestCase):
         预演若自己列一套规则，预演绿了装机照样缺件；写死厂商目录则只能覆盖
         Intel Wi-Fi，ARM 与 RISC-V 的主用无线不在 intel/ 下。
         """
-        pre = DISTRO / "ci" / "fw-preflight.sh"
-        self.assertTrue(pre.is_file(), "缺少 distro/ci/fw-preflight.sh")
+        pre = SUITE / "fw-preflight.sh"
+        self.assertTrue(pre.is_file(), "缺少 ci/suites/distro/fw-preflight.sh")
         text = pre.read_text(encoding="utf-8")
         self.assertIn("firmware/fw-flat.sh", text)
         for vendor in ("intel/iwlwifi", "brcm/", "ath11k", "rtw88", "mt76"):

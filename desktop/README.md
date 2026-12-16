@@ -212,7 +212,7 @@ MainPID）、`session`（每个 logind 会话判定用的 Service/Class/Type/Sta
 `AIRYMAX_READY_WAIT` / `AIRYMAX_READY_POLL` 调整。minimal 剖面停留在
 multi-user.target，不会触发该单元；workstation kickstart 显式 enable，
 遵循 OS-OPS-010。该标记证明 greeter 已就绪，桌面会话内的进程与音频探测
-仍由 `ci/run-smoke.sh` 承担。
+仍由 `ci/suites/distro/run-smoke.sh` 承担。
 
 ## 首启联机就绪探针（决策 2026-11-16）
 

@@ -8,7 +8,7 @@
 # 调用面：
 #   /etc/X11/xinit/xinitrc.d/60-airymax-display.sh  会话早期收敛一轮
 #   /etc/xdg/autostart/airymax-display.desktop      会话就绪后守护整个窗口
-#   ci/run-smoke.sh 的 T10、RPM %check   只读 --check / --report / --plan
+#   ci/suites/distro/run-smoke.sh 的 T10、RPM %check   只读 --check / --report / --plan
 #
 # 为什么是「有界收敛」而不是「一次性写入」：Xsession 载入 xinitrc.d 时，
 # 虚拟输出的 connected 拓扑常常尚未建立（xrandr 只有 Screen 行），此刻

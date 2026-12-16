@@ -68,20 +68,6 @@ distro/
 ├── boot/
 │   ├── efi_brand.sh                          # ESP boot entry: create, brand, move to first
 │   └── grub_args.sh                          # Kernel command line and menu scope at install
-├── ci/
-│   ├── README.md                             # Smoke matrix (T1-T31 + X1) and gate usage
-│   ├── baseline/
-│   │   ├── err-budget                        # Boot-err ratchet baseline (T23)
-│   │   └── session-baseline.txt              # UKUI session component baseline (T1)
-│   ├── fixtures/                             # Acceptance payload: units, in-session scripts
-│   ├── kickstart/                            # Acceptance kickstart overlay fragment
-│   ├── fw-preflight.sh                       # Per-arch firmware coverage dry run
-│   ├── par_tests.py                          # Parallel runner for the tools rule tests
-│   ├── rt-accept.sh                          # Realtime acceptance gate (target kernel)
-│   ├── run-field.sh                          # In-session TUI field evidence driver
-│   ├── run-image-ci.sh                       # Image gate: five stages, two profiles
-│   ├── run-lint.sh                           # Static gate: syntax, header, specs, ks, tests
-│   └── run-smoke.sh                          # Smoke runner (TAP)
 ├── comps/
 │   ├── comps.dtd                             # Comps 1.0 DTD (local xmllint validation)
 │   └── airymaxos-comps.xml                   # Package groups: airymax-desktop* to UKUI
@@ -159,11 +145,12 @@ distro/
 
 ## Static gates
 
-`ci/run-lint.sh` is the single entry point for static checks and runs with
+The distro CI suite now lives in the management repository under `ci/suites/distro/`;
+`ci/suites/distro/run-lint.sh` is the single entry point for static checks and runs with
 the Python 3 standard library only (no `rpmbuild`/`mock` required):
 
-- `bash -n` parses every shell entry point under `ci/`, `lockfile/` and
-  `scripts/`;
+- `bash -n` parses every shell entry point under `ci/suites/distro/`,
+  `lockfile/` and `scripts/`;
 - `tools/spec_lint.py` validates every recipe under `specs/` (tag set,
   `airymaxos-` prefix, `%{?dist}` release, SPDX license, section set,
   source presence, changelog format, version parity with `release/os-release`);
@@ -245,7 +232,7 @@ The minimal profile narrows the required set with repeatable `--require`
 flags (kernel trio only), so the desktop closure is not forced onto it.
 After assembly the driver reads the payload manifest and `repomd.xml` back
 out of the ISO and compares them byte for byte.
-`ci/run-image-ci.sh` reuses this path for both profiles and shares the
+`ci/suites/distro/run-image-ci.sh` reuses this path for both profiles and shares the
 five-stage TAP gate.
 
 ## Kernel isolation boundary (hard rule)

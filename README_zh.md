@@ -58,20 +58,6 @@ distro/
 ├── boot/
 │   ├── efi_brand.sh                          # ESP 引导项：建立、品牌化并置顶
 │   └── grub_args.sh                          # 安装期内核命令行与菜单范围的唯一来源
-├── ci/
-│   ├── README.md                             # 组合冒烟矩阵（T1-T31 + X1）与门禁用法
-│   ├── baseline/
-│   │   ├── err-budget                        # 开机错误棘轮基线（T23）
-│   │   └── session-baseline.txt              # UKUI 会话组件基线（T1）
-│   ├── fixtures/                             # 验收载荷：单元与会话内脚本
-│   ├── kickstart/                            # 验收 kickstart 覆盖片段
-│   ├── fw-preflight.sh                       # 各架构固件覆盖干跑
-│   ├── par_tests.py                          # 工具规则测试的并行执行器
-│   ├── rt-accept.sh                          # 实时性验收门禁（目标内核）
-│   ├── run-field.sh                          # 会话内 TUI 实机取证驱动
-│   ├── run-image-ci.sh                       # 镜像主门禁：五段编排，两种剖面
-│   ├── run-lint.sh                           # 静态门禁：语法、横幅、配方、ks、测试
-│   └── run-smoke.sh                          # 冒烟执行器（TAP）
 ├── comps/
 │   ├── comps.dtd                             # Comps 1.0 DTD（本机 xmllint 校验）
 │   └── airymaxos-comps.xml                   # 包组：airymax-desktop* 指向 UKUI
@@ -149,10 +135,11 @@ distro/
 
 ## 静态门禁
 
-`ci/run-lint.sh` 是静态检查的唯一入口，只依赖 Python 3 标准库
+distro 的 CI 套件已集中到管理仓 `ci/suites/distro/`；
+`ci/suites/distro/run-lint.sh` 是静态检查的唯一入口，只依赖 Python 3 标准库
 （无需 `rpmbuild`/`mock`）：
 
-- `bash -n` 解析 `ci/`、`lockfile/`、`scripts/` 下全部 shell 入口；
+- `bash -n` 解析 `ci/suites/distro/`、`lockfile/`、`scripts/` 下全部 shell 入口；
 - `tools/banner_lint.py` 校验源文件横幅的 `# Version:` 与
   `release/os-release` 的 `VERSION_ID` 一致（B001 有作者横幅却缺版本行、
   B002 版本陈旧）；配方包版本不在此重复判定，`spec_lint` 的 E012 已把
@@ -219,7 +206,7 @@ ISO、`.sha256` 与 `iso-manifest.txt`，`--gpg-key` 追加分离签名。构建
 `repo --baseurl=file:///run/install/repo/airymax/Packages` 离线取包。
 minimal 通过可重复的 `--require` 收窄必需包集合（仅内核三包），避免把
 桌面发行版闭包强加给最小剖面。镜像产出后再从 ISO 回读载荷清单与
-`repomd.xml`，与源文件逐字节比对。`ci/run-image-ci.sh` 两剖面均复用
+`repomd.xml`，与源文件逐字节比对。`ci/suites/distro/run-image-ci.sh` 两剖面均复用
 这一路径，并共享五段 TAP 门禁。
 
 ## 内核隔离边界（硬规则）

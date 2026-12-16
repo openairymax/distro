@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 # ===========================================================================
-# test_field_report.py — ci/fixtures/airymax-field-report.sh 契约回归测试
+# test_field_report.py — ci/suites/distro/fixtures/airymax-field-report.sh 契约回归测试
 #
 # 该脚本负责把会话内 run-field.sh 的取证行在冒烟结论之前送上串口。它运行
 # 于已登录的图形会话，CI 宿主机没有该环境；这里用 PATH 沙箱提供伪
@@ -21,8 +21,8 @@ from pathlib import Path
 
 import fakes
 
-SCRIPT = (Path(__file__).resolve().parents[2] / "ci" / "fixtures" /
-          "airymax-field-report.sh")
+SCRIPT = (Path(__file__).resolve().parents[3] / "ci" / "suites" / "distro" /
+          "fixtures" / "airymax-field-report.sh")
 BOOT_STATE = Path(__file__).resolve().parents[2] / "desktop" / "boot_state.sh"
 CON = Path(__file__).resolve().parents[2].parent / "system" / "scripts" / "con.sh"
 BASH = shutil.which("bash") or "/bin/bash"

@@ -4,7 +4,7 @@
 # ===========================================================================
 # spec_lint.py — AirymaxOS RPM 配方静态校验
 #
-# 只依赖标准库，供 distro/ci 在无 rpmbuild 的构建机上做前置门禁。规则来源：
+# 只依赖标准库，供 ci/suites/distro 在无 rpmbuild 的构建机上做前置门禁。规则来源：
 # docs-linux/190-distribution/01-rpm-packaging.md 与
 # docs-linux/50-engineering-standards。规则编号 E001~E020 与测试一一对应。
 #

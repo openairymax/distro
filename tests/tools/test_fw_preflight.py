@@ -22,7 +22,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PRE = Path(__file__).resolve().parents[2] / "ci" / "fw-preflight.sh"
+PRE = (Path(__file__).resolve().parents[3] / "ci" / "suites" / "distro" /
+       "fw-preflight.sh")
 
 
 class PreTest(unittest.TestCase):
