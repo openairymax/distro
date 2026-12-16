@@ -801,6 +801,14 @@ grep -qxF 'RuntimeDirectory=airy' \
 grep -qxF 'RuntimeDirectoryMode=0770' \
     %{buildroot}%{_unitdir}/boot-tui.service
 grep -qxF 'Group=amuser' %{buildroot}%{_unitdir}/boot-tui.service
+# 帧缓冲 /dev/fb0 属 root:video 0660：单元缺 video 属组就打不开它，汉字会
+# 退回 VT 字形表显示成方块，而服务状态仍然正常，只能靠装后检查拦住。
+grep -qxF 'SupplementaryGroups=video' \
+    %{buildroot}%{_unitdir}/boot-tui.service
+# systemd 按 TTYReset=yes 在启动后复位终端，会把 boot-tui 设好的 KD_GRAPHICS
+# 打回 KD_TEXT 并让 fbcon 重绘清空帧缓冲，标题栏与顶部初始行永久缺失；终端
+# 恢复由 boot-tui 自己负责，退出后 getty@tty1 会再清一次。
+grep -qxF 'TTYReset=no' %{buildroot}%{_unitdir}/boot-tui.service
 ! grep -q '^\[Install\]' %{buildroot}%{_unitdir}/boot-tui.service
 # 输入法守护：套接字目录必须由 systemd 建在 /run/airy，且必须早于选择器与
 # 会话入口——顺序写反的表现是首帧中文输入撞上「socket 还没建好」，从单元

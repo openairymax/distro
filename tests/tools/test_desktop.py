@@ -108,6 +108,8 @@ ASSETS = (
     ("desktop/glib-2.0/schemas/99-airymaxos-default.gschema.override",
      "%{_datadir}/glib-2.0/schemas/"
      "99-airymaxos-default.gschema.override"),
+    ("desktop/fontconfig/66-airymaxos-monospace.conf",
+     "%{_sysconfdir}/fonts/conf.d/66-airymaxos-monospace.conf"),
     ("desktop/skel/airymax-panel.conf",
      "%{_sysconfdir}/skel/.config/ukui/panel.conf"),
     ("release/wallpapers/qilian_photo_from_zhenyi.jpg",
@@ -342,6 +344,21 @@ class DesktopAssetTest(unittest.TestCase):
         self.assertEqual(pinyin["lookup-table-page-size"], "7")
         self.assertEqual(pinyin["fuzzy-pinyin-an-ang"], "false")
         self.assertEqual(pinyin["fuzzy-pinyin-z-zh"], "true")
+
+    def test_monospace_alias_prefers_noto_cjk(self):
+        # 终端按通用族名 Monospace 查 fontconfig；不把它改指 Noto Sans
+        # Mono CJK SC，汉字就逐字回退，中英文步进不成 2:1。
+        path = self.asset("desktop/fontconfig/66-airymaxos-monospace.conf")
+        root = ET.parse(path).getroot()
+        rule = root.find("match")
+        self.assertIsNotNone(rule)
+        self.assertEqual(rule.get("target"), "pattern")
+        self.assertEqual(rule.findtext("test/string"), "monospace")
+        edit = rule.find("edit")
+        self.assertEqual(edit.get("name"), "family")
+        self.assertEqual(edit.get("mode"), "prepend")
+        self.assertEqual(edit.get("binding"), "strong")
+        self.assertEqual(edit.findtext("string"), "Noto Sans Mono CJK SC")
 
     def test_input_env(self):
         path = self.asset("desktop/xinitrc.d/70-airymax-im.sh")

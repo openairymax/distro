@@ -97,7 +97,15 @@ components:
     workspace: system/tui
     status: present
     since: 0.0.5
-    note: QG-08 帧分配判据宿主；全仓唯一 unsafe_code 豁免处，不进发行制品
+    note: QG-08 帧分配判据宿主；unsafe_code 豁免处之一，不进发行制品
+  - id: vt-mode
+    layer: L4
+    language: rust
+    path: system/tui/crates/vt-mode
+    workspace: system/tui
+    status: present
+    since: 0.0.5
+    note: VT 图形态 ioctl 安全封装；帧缓冲直写接管与交还终端
   - id: desktop-dock
     layer: L3
     language: rust

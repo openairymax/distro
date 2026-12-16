@@ -48,7 +48,7 @@ fi
 
 holder=$(cat "${DIR}/.switching" 2>/dev/null)
 if [ -n "${holder}" ] && [ -d "/proc/${holder}" ]; then
-    printf 'AIRYMAX-SESSION-STATE mode=%s skip=switching\n' "${mode}"
+    printf 'AIRYMAX-SESSION-STATE mode=%s skip=switching\n' "${mode}" >&2
     exit 0
 fi
 
@@ -62,7 +62,10 @@ for name in mode desired; do
     fi
 done
 
-printf 'AIRYMAX-SESSION-STATE mode=%s\n' "${mode}"
+# 成功行写 stderr：boot-tui 单元的 StandardOutput 是 tty1，写 stdout 会在
+# 帧缓冲或备用屏的帧上盖出一行 AIRYMAX-SESSION-STATE；stderr 归 journal，
+# 现场仍可追溯，本地屏上的帧不被污染。
+printf 'AIRYMAX-SESSION-STATE mode=%s\n' "${mode}" >&2
 
 # 会话就绪是引导期的关键结论：只接串口的现场要能读到「TUI 起来了」还是
 # 「桌面起来了」。通道判据只有 con.sh 一份；本脚本的 fd1 是 tty1，con_sink

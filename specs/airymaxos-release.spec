@@ -163,6 +163,7 @@ Source59:       airymax-ukui-search-systemdbus.service
 Source60:       ukui-search-systemdbus.dbus
 Source61:       ter-132n.psf.gz
 Source62:       LICENSE-terminus
+Source63:       66-airymaxos-monospace.conf
 
 Provides:       system-release
 Provides:       system-release(releasever)
@@ -480,6 +481,13 @@ install -m 0644 %{SOURCE10} \
 install -d -m 0755 %{buildroot}%{_datadir}/glib-2.0/schemas
 install -m 0644 %{SOURCE11} \
     %{buildroot}%{_datadir}/glib-2.0/schemas/99-airymaxos-default.gschema.override
+
+# 终端等宽族：gschema 的 monospace-font-name 管不到 mate-terminal 一类
+# 自持 profile 的终端，它们按通用族名 Monospace 查 fontconfig，落到
+# DejaVu Sans Mono 后汉字逐字回退，中英文步进不成 2:1，字距不齐。
+install -d -m 0755 %{buildroot}%{_sysconfdir}/fonts/conf.d
+install -m 0644 %{SOURCE63} \
+    %{buildroot}%{_sysconfdir}/fonts/conf.d/66-airymaxos-monospace.conf
 
 # 面板落点：ukui-panel 3.1 没有 quicklaunch 插件，首启动生成的 taskbar 组
 # 只有一条空的 apps\size=0，于是面板上既没有文件管理器也没有浏览器，而
@@ -1150,6 +1158,7 @@ fi
 %{_datadir}/plymouth/themes/default.plymouth
 %{_datadir}/ukui-background-properties/airymaxos-default.xml
 %{_datadir}/glib-2.0/schemas/99-airymaxos-default.gschema.override
+%{_sysconfdir}/fonts/conf.d/66-airymaxos-monospace.conf
 %{_datadir}/backgrounds/airymaxos/qilian_photo_from_zhenyi.jpg
 %{_datadir}/backgrounds/airymaxos/clouds_moonlight_photo_from_lidecheng.jpg
 %{_datadir}/backgrounds/airymaxos/hangzhouxihu_photo_from_lidecheng.jpg
