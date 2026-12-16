@@ -2291,11 +2291,12 @@ m15_win()
     m15_sh "grep -m1 entries-written ${M15_T}/trace" "${1}_entries"
     m15_sh "awk '/airy_ipc_send:/ {n++} END {print n + 0}' ${M15_T}/trace" "${1}_ipc"
     m15_sh "awk '/airy_policy_decision:/ {n++} END {print n + 0}' ${M15_T}/trace" "${1}_policy"
+    m15_sh "awk '/airy_policy_decision:/ && /verdict=1/ {n++} END {print n + 0}' ${M15_T}/trace" "${1}_policy_deny"
 }
 
 m15_ev()
 {
-    local prev on M15_T
+    local prev on M15_T M15_PY
 
     [ -d "${M15_SEC}" ] || { printf '# m15 host: 无 airy 设备面\n'; return 0; }
     M15_T=$(m15_tf) || {
@@ -2305,17 +2306,288 @@ m15_ev()
     prev=$(sudo -n cat "${M15_T}/events/airy/enable" 2>/dev/null)
     on=$(sudo -n cat "${M15_T}/tracing_on" 2>/dev/null)
     m15_sh "echo 1 > ${M15_T}/events/airy/enable && echo enabled" enable
-    m15_win call 'python3 -c "
+    # call 窗口跑一次完整的 548 鉴权往返：io_uring_cmd CAP_REQUEST 绑定自身槽
+    # 后，用 FREEZE(0x0005)+dst_task=1024 触发鉴权，越界目标在鉴权通过后固定
+    # 返回 -AIRY_ECAP_OVERFLOW(84) 并发射 airy_ipc_send，因此与运行次数无关，
+    # 同一开机重复执行不会因槽号与 epoch 漂移而失真。绑定的 agent_id 只从
+    # trace 的 src= 读取，不假设为 1；随后以该 id 写 file_open deny 规则并验证
+    # open 被拒。cap_used 的注册/释放回落与 /proc/sys/agentrt 只读一并判定。
+    M15_PY=$(mktemp /tmp/airymax-m15.XXXXXX.py) || {
+        printf '# m15 call: 无法创建 548 用例临时文件\n'
+        return 0
+    }
+    cat >"${M15_PY}" <<'PY'
+"""KRN-01 实机冒烟：548 往返、cap_used 生命周期、策略 deny 与通道口径。"""
 import ctypes
-l = ctypes.CDLL(None, use_errno=True)
-l.syscall.restype = ctypes.c_long
-b = ctypes.create_string_buffer(128)
-for tag, arg in ((\"null\", 0), (\"zero\", ctypes.addressof(b))):
+import errno
+import mmap
+import os
+import re
+import signal
+import struct
+import sys
+import time
+
+CAP_USED = "/proc/sys/kernel/airy/cap_used"
+POLICY = "/sys/kernel/security/airy/policy"
+AGENTRT = "/proc/sys/agentrt/present"
+TRACE_DEF = "/sys/kernel/tracing/instances/agent_trace/trace"
+MAGIC = 0x41524531
+OP_FREEZE = 0x0005
+OP_CAP_REQUEST = 0x0010
+PERMS_ALL = 0x7F
+BADGE = (1 << 48) | (0x5A17C0DE << 16) | PERMS_ALL
+AID_BAD = 1024  # AIRY_CAP_MAX_AGENTS，越界固定 -AIRY_ECAP_OVERFLOW
+ERR_OVERFLOW = 84
+
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+
+
+class SqOffsets(ctypes.Structure):
+    _fields_ = [
+        ("head", ctypes.c_uint32), ("tail", ctypes.c_uint32),
+        ("ring_mask", ctypes.c_uint32), ("ring_entries", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32), ("dropped", ctypes.c_uint32),
+        ("array", ctypes.c_uint32), ("resv1", ctypes.c_uint32),
+        ("resv2", ctypes.c_uint64),
+    ]
+
+
+class CqOffsets(ctypes.Structure):
+    _fields_ = [
+        ("head", ctypes.c_uint32), ("tail", ctypes.c_uint32),
+        ("ring_mask", ctypes.c_uint32), ("ring_entries", ctypes.c_uint32),
+        ("overflow", ctypes.c_uint32), ("cqes", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32), ("resv1", ctypes.c_uint32),
+        ("resv2", ctypes.c_uint64),
+    ]
+
+
+class RingParams(ctypes.Structure):
+    _fields_ = [
+        ("sq_entries", ctypes.c_uint32), ("cq_entries", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32), ("sq_thread_cpu", ctypes.c_uint32),
+        ("sq_thread_idle", ctypes.c_uint32), ("features", ctypes.c_uint32),
+        ("wq_fd", ctypes.c_uint32), ("resv", ctypes.c_uint32 * 3),
+        ("sq_off", SqOffsets), ("cq_off", CqOffsets),
+    ]
+
+
+def die(msg):
+    print("KRN01_FAIL " + msg, flush=True)
+    sys.exit(1)
+
+
+def cap_used():
+    with open(CAP_USED, "r", encoding="ascii") as fp:
+        return int(fp.read().strip())
+
+
+def submit_cap_request():
+    """在 /dev/null 上发一次 io_uring_cmd CAP_REQUEST，绑定当前任务到槽。"""
+    fd_null = os.open("/dev/null", os.O_RDONLY)
+    p = RingParams()
+    p.flags = 1 << 10  # IORING_SETUP_SQE128
     ctypes.set_errno(0)
-    r = l.syscall(ctypes.c_ulong(548), ctypes.c_ulong(1),
-                  ctypes.c_void_p(arg))
-    print(tag, r, ctypes.get_errno())
-"'
+    ring_fd = libc.syscall(ctypes.c_long(425), ctypes.c_ulong(8),
+                           ctypes.byref(p))
+    if ring_fd < 0:
+        raise OSError(ctypes.get_errno(), "io_uring_setup")
+    sq_sz = p.sq_off.array + p.sq_entries * 4
+    cq_sz = p.cq_off.cqes + p.cq_entries * 16
+    single = p.features & 1
+    sq_mm = mmap.mmap(ring_fd, sq_sz, mmap.MAP_SHARED,
+                      mmap.PROT_READ | mmap.PROT_WRITE, offset=0)
+    if single:
+        cq_mm = sq_mm
+    else:
+        cq_mm = mmap.mmap(ring_fd, cq_sz, mmap.MAP_SHARED,
+                          mmap.PROT_READ | mmap.PROT_WRITE,
+                          offset=0x8000000)
+    sqes_mm = mmap.mmap(ring_fd, p.sq_entries * 128, mmap.MAP_SHARED,
+                        mmap.PROT_READ | mmap.PROT_WRITE, offset=0x10000000)
+    tail = struct.unpack_from("<I", sq_mm, p.sq_off.tail)[0]
+    sq_mask = struct.unpack_from("<I", sq_mm, p.sq_off.ring_mask)[0]
+    idx = tail & sq_mask
+    sqe = bytearray(128)
+    struct.pack_into("<BBHiQQIIQHHi", sqe, 0, 46, 0, 0, fd_null,
+                     OP_CAP_REQUEST, 0, 0, 0, 0x4B524E3031, 0, 0, 0)
+    struct.pack_into("<Q", sqe, 48, BADGE)
+    sqes_mm[idx * 128:(idx + 1) * 128] = sqe
+    struct.pack_into("<I", sq_mm, p.sq_off.array + idx * 4, idx)
+    struct.pack_into("<I", sq_mm, p.sq_off.tail, tail + 1)
+
+    ctypes.set_errno(0)
+    ret = libc.syscall(ctypes.c_long(426), ctypes.c_int(ring_fd),
+                       ctypes.c_uint(1), ctypes.c_uint(1),
+                       ctypes.c_uint(1), ctypes.c_void_p(0),
+                       ctypes.c_size_t(0))
+    if ret < 0:
+        raise OSError(ctypes.get_errno(), "io_uring_enter")
+
+    cq_head = struct.unpack_from("<I", cq_mm, p.cq_off.head)[0]
+    cq_tail = struct.unpack_from("<I", cq_mm, p.cq_off.tail)[0]
+    if cq_head == cq_tail:
+        raise RuntimeError("no cqe")
+    cq_mask = struct.unpack_from("<I", cq_mm, p.cq_off.ring_mask)[0]
+    cqe = p.cq_off.cqes + (cq_head & cq_mask) * 16
+    user_data = struct.unpack_from("<Q", cq_mm, cqe)[0]
+    res = struct.unpack_from("<i", cq_mm, cqe + 8)[0]
+    sq_mm.close()
+    if not single:
+        cq_mm.close()
+    sqes_mm.close()
+    os.close(ring_fd)
+    os.close(fd_null)
+    if user_data != 0x4B524E3031:
+        raise RuntimeError("cqe user_data=%#x" % user_data)
+    return res
+
+
+def call_548():
+    """已绑定徽章发一次 548 FREEZE，dst 越界固定 -ECAP_OVERFLOW。"""
+    hdr = ctypes.create_string_buffer(128)
+    struct.pack_into("<IHH", hdr, 0, MAGIC, OP_FREEZE, 0)
+    struct.pack_into("<QQQ", hdr, 8, 0, 1, os.getpid())
+    struct.pack_into("<QQ", hdr, 32, AID_BAD, BADGE)
+    ctypes.set_errno(0)
+    ret = libc.syscall(ctypes.c_long(548), ctypes.c_ulong(BADGE),
+                       ctypes.c_void_p(ctypes.addressof(hdr)))
+    return ret, ctypes.get_errno()
+
+
+def agent_from_trace(trace_path):
+    """从 trace 取本次 FREEZE/dst=0 往返的 src，即绑定的 agent_id。"""
+    pat = re.compile(r"airy_ipc_send:\s+src=(\d+)\s+dst=0\s+op=5\b")
+    aid = None
+    with open(trace_path, "r", encoding="utf-8", errors="replace") as fp:
+        for line in fp:
+            hit = pat.search(line)
+            if hit:
+                aid = int(hit.group(1))
+    return aid
+
+
+def child_main(ready_w, go548_r, done548_w, go_open_r):
+    try:
+        signal.alarm(0)
+        res = submit_cap_request()
+        print("KRN01 cap_request_res=%d" % res, flush=True)
+        if res != 0:
+            die("cap_request_res=%d" % res)
+        os.write(ready_w, b"B")
+        os.read(go548_r, 1)
+        ret, err = call_548()
+        print("KRN01 syscall548_ret=%d errno=%d" % (ret, err),
+              flush=True)
+        if ret != -1 or err != ERR_OVERFLOW:
+            die("syscall548 ret=%d errno=%d" % (ret, err))
+        os.write(done548_w, b"D")
+        os.read(go_open_r, 1)
+        try:
+            os.close(os.open("/dev/null", os.O_RDONLY))
+            die("open_after_deny_not_blocked")
+        except OSError as exc:
+            print("KRN01 open_errno=%d" % exc.errno, flush=True)
+            if exc.errno != errno.EACCES:
+                die("open_errno=%d" % exc.errno)
+        os._exit(0)
+    except SystemExit:
+        os._exit(1)
+    except Exception as exc:  # noqa: BLE001
+        print("KRN01_CHILD_EXC %r" % (exc,), flush=True)
+        os._exit(1)
+
+
+def kill_child(pid):
+    try:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    except OSError:
+        pass
+
+
+def main():
+    trace_path = sys.argv[1] if len(sys.argv) > 1 else TRACE_DEF
+    if os.geteuid() != 0:
+        die("not_root")
+    signal.signal(signal.SIGALRM, lambda *_: die("timeout"))
+    signal.alarm(20)
+    base = cap_used()
+    print("KRN01 cap_used_base=%d" % base, flush=True)
+
+    ready_r, ready_w = os.pipe()
+    go548_r, go548_w = os.pipe()
+    done548_r, done548_w = os.pipe()
+    go_open_r, go_open_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(ready_r)
+        os.close(go548_w)
+        os.close(done548_r)
+        os.close(go_open_w)
+        child_main(ready_w, go548_r, done548_w, go_open_r)
+
+    os.close(ready_w)
+    os.close(go548_r)
+    os.close(done548_w)
+    os.close(go_open_r)
+    os.read(ready_r, 1)
+    bound = cap_used()
+    print("KRN01 cap_used_bound=%d" % bound, flush=True)
+    if bound != base + 1:
+        kill_child(pid)
+        die("cap_used_bound=%d" % bound)
+
+    os.write(go548_w, b"G")
+    os.read(done548_r, 1)
+    aid = agent_from_trace(trace_path)
+    print("KRN01 agent_id=%s" % (aid,), flush=True)
+    if aid is None or aid == 0:
+        kill_child(pid)
+        die("agent_id=%s" % (aid,))
+
+    rule = "rule file_open agent_id=%d deny\n" % aid
+    with open(POLICY, "w", encoding="ascii") as fp:
+        wrote = fp.write(rule)
+    print("KRN01 policy_wrote=%d" % wrote, flush=True)
+    if wrote != len(rule):
+        kill_child(pid)
+        die("policy_wrote=%d" % wrote)
+
+    try:
+        with open(AGENTRT, "w", encoding="ascii") as fp:
+            fp.write("0")
+        kill_child(pid)
+        die("agentrt_writable")
+    except OSError as exc:
+        print("KRN01 agentrt_errno=%d" % exc.errno, flush=True)
+        if exc.errno not in (errno.EACCES, errno.EROFS):
+            kill_child(pid)
+            die("agentrt_errno=%d" % exc.errno)
+
+    os.write(go_open_w, b"G")
+    _, status = os.waitpid(pid, 0)
+    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
+        die("child_status=%d" % status)
+    after = cap_used()
+    for _ in range(100):
+        if after == base:
+            break
+        time.sleep(0.02)
+        after = cap_used()
+    print("KRN01 cap_used_after=%d" % after, flush=True)
+    if after != base:
+        die("cap_used_after=%d" % after)
+    print("KRN01_OK cap_used=%d->%d->%d agent=%s open_errno=13"
+          % (base, bound, after, aid), flush=True)
+
+
+main()
+PY
+    m15_win call "python3 ${M15_PY} ${M15_T}/trace"
+    rm -f "${M15_PY}"
     m15_win wx 'python3 -c "
 import ctypes
 l = ctypes.CDLL(None, use_errno=True)

@@ -76,20 +76,28 @@ def m15_probe(**over):
     return doc
 
 
-def m15_block(probe=None, call=486, wx=637):
+def m15_block(probe=None, call=486, wx=637, ipc=1, deny=1, run=None):
     if isinstance(probe, str):
         shown = probe
     else:
         shown = json.dumps(m15_probe() if probe is None else probe,
                            ensure_ascii=False)
+    if run is None:
+        run = ("KRN01 cap_used_base=0 KRN01 cap_request_res=0 "
+               "KRN01 cap_used_bound=1 KRN01 syscall548_ret=-1 errno=84 "
+               "KRN01 agent_id=1 KRN01 policy_wrote=31 "
+               "KRN01 agentrt_errno=13 KRN01 open_errno=13 "
+               "KRN01 cap_used_after=0 "
+               "KRN01_OK cap_used=0->1->0 agent=1 open_errno=13")
     return (
         "# m15 enable: enabled\n"
         "# m15 call_arm: armed\n"
-        "# m15 call_run: null -1 14 zero -1 41\n"
+        f"# m15 call_run: {run}\n"
         "# m15 call_entries: # entries-in-buffer/entries-written: "
         f"{call}/{call}   #P:2\n"
-        "# m15 call_ipc: 0\n"
-        "# m15 call_policy: 1115\n"
+        f"# m15 call_ipc: {ipc}\n"
+        "# m15 call_policy: 1\n"
+        f"# m15 call_policy_deny: {deny}\n"
         "# m15 wx_arm: armed\n"
         "# m15 wx_run: w2x 0 0\n"
         "# m15 wx_entries: # entries-in-buffer/entries-written: "
@@ -403,6 +411,10 @@ class SmokeReportTest(unittest.TestCase):
                 probe=m15_probe(total=9))),
             "call entries zero": tap_with(m15_block(call=0)),
             "wx entries zero": tap_with(m15_block(wx=0)),
+            "call ipc zero": tap_with(m15_block(ipc=0)),
+            "call policy deny zero": tap_with(m15_block(deny=0)),
+            "call run failed": tap_with(m15_block(run="KRN01_FAIL timeout")),
+            "call run no cycle": tap_with(m15_block(run="KRN01_OK")),
             "call entries absent": tap_with(M15.replace(
                 "# m15 call_entries:", "# m15 call_missing:")),
             "policy read-only": tap_with(m15_block(

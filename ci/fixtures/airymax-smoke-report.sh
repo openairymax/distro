@@ -33,8 +33,10 @@
 #
 # M1.5 控制面读数是硬判据：TAP 内 `# m15` 行的 airy-probe status --json 必须
 # state=ok、readable=total=10，call 与 wx 两窗 entries-written 均大于 0，
-# policy 通道存在且可写、agentrt 通道存在且只读。设备面缺失、读数缺失或
-# 任一不成立即判负（reason=m15），不再只作为注释随附。
+# call 窗还须产出至少一条 airy_ipc_send 与一条 verdict=1 的 airy_policy_decision，
+# 且 548 用例以 KRN01_OK 报告 cap_used 生命周期回落；policy 通道存在且可写、
+# agentrt 通道存在且只读。设备面缺失、读数缺失或任一不成立即判负
+# （reason=m15），不再只作为注释随附。
 #
 # 退出码：0 通过；1 失败（超时、单元失败、TAP 或 M1.5 判负）。
 # ===========================================================================
@@ -153,6 +155,13 @@ def written(key):
     return int(hit.group(1)) if hit else 0
 
 
+def count(key):
+    try:
+        return int(rows.get(key, "").strip())
+    except ValueError:
+        return -1
+
+
 try:
     probe = json.loads(rows.get("probe", ""))
 except ValueError:
@@ -170,6 +179,10 @@ ok = (
     and probe.get("total") == 10
     and written("call_entries") > 0
     and written("wx_entries") > 0
+    and count("call_ipc") >= 1
+    and count("call_policy_deny") >= 1
+    and re.search(r"KRN01_OK cap_used=\d+->\d+->\d+",
+                  rows.get("call_run", "")) is not None
     and policy.get("present") is True
     and policy.get("writable") is True
     and agentrt.get("present") is True
