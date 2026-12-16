@@ -34,6 +34,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import lineyaml
+from checklib import bad, say, chk as _chk, walk_closure
 
 ARCH = "x86_64"
 SEGS = ["OS", "update", "EPOL/main", "EPOL/update/main", "everything"]
@@ -52,12 +53,14 @@ SPEC_TAG = re.compile(r"^(Name|Version|Release):\s*(\S+)\s*$")
 SPEC_TAGS = ("Name", "Version", "Release")
 
 
-def say(msg):
-    print(msg)
-
-
-def bad(out, code, msg):
-    out.append("%s: %s" % (code, msg))
+_nvra_ok = lambda hit, name: bool(hit) and hit.group(1) == name
+_tag_bad = lambda hit, name, tag, nvra: (
+    _nvra_ok(hit, name) and bool(tag) and ".%s." % tag not in nvra)
+_ukui_name = lambda name, pres: name.startswith("ukui") or name in pres
+_ver_bad = lambda hit, want: bool(hit) and hit.group(2) != want
+_hit_ver = lambda hit: hit.group(2) if hit else ""
+_req_iter = lambda g: g.iter("packagereq")
+_req_name = lambda r: r.text or ""
 
 
 def parse_ledger(path):
@@ -78,71 +81,89 @@ def release_tag(base):
         if hit else ""
 
 
+def _pol_msg(key, want):
+    """生成 policy 字段期望值不符的回显文案。"""
+    return lambda led, base: "%s=%s 应为 %s" % (
+        key, led.get("policy", {}).get(key), want)
+
+
+SCHEMA_RULES = (
+    (lambda led, base: led.get("base") == base,
+     lambda led, base: "%s != %s" % (led.get("base"), base), "schema/base"),
+    (lambda led, base: led.get("arch") == ARCH,
+     lambda led, base: "%s != %s" % (led.get("arch"), ARCH), "schema/arch"),
+    (lambda led, base: led.get("segments") == SEGS,
+     lambda led, base: "--".join(led.get("segments", [])), "schema/segments"),
+    (lambda led, base: led.get("policy", {}).get("route")
+     == "base-highest-stable",
+     _pol_msg("route", "base-highest-stable"), "schema/policy"),
+    (lambda led, base: led.get("policy", {}).get("generation") == "3.1",
+     _pol_msg("generation", "3.1"), "schema/policy"),
+    (lambda led, base: led.get("policy", {}).get("deferred") == "ukui-4.24",
+     _pol_msg("deferred", "ukui-4.24"), "schema/policy"),
+)
+
+
 def check_schema(led, base, out):
-    if led.get("base") != base:
-        bad(out, "schema/base", "%s != %s" % (led.get("base"), base))
-    if led.get("arch") != ARCH:
-        bad(out, "schema/arch", "%s != %s" % (led.get("arch"), ARCH))
-    if led.get("segments") != SEGS:
-        bad(out, "schema/segments", "--".join(led.get("segments", [])))
-    pol = led.get("policy", {})
-    for key, want in (("route", "base-highest-stable"),
-                      ("generation", "3.1"), ("deferred", "ukui-4.24")):
-        if pol.get(key) != want:
-            bad(out, "schema/policy", "%s=%s 应为 %s"
-                % (key, pol.get(key), want))
+    for ok, msg, code in filter(lambda r: not r[0](led, base), SCHEMA_RULES):
+        bad(out, code, msg(led, base))
 
 
 def _pkg_absent(name, rec, out):
-    if rec.get("segment") != "五段均无":
-        bad(out, "ledger/segment", "%s absent 应标五段均无" % name)
+    _chk(rec.get("segment") != "五段均无", out, "ledger/segment",
+         "%s absent 应标五段均无" % name)
 
 
-def _pkg_nvra(name, rec, out):
-    hit = NVRA.match(rec.get("nvra", ""))
-    if not hit or hit.group(1) != name:
-        bad(out, "ledger/nvra", "%s nvra=%s" % (name, rec.get("nvra")))
-        return None
-    return hit
+def _pkg_installed(name, rec, base, out):
+    nvra = rec.get("nvra", "")
+    hit = NVRA.match(nvra)
+    _chk(rec.get("segment") not in SEGS, out, "ledger/segment",
+         "%s segment=%s" % (name, rec.get("segment")))
+    _chk(not _nvra_ok(hit, name), out, "ledger/nvra",
+         "%s nvra=%s" % (name, nvra))
+    _chk(_tag_bad(hit, name, release_tag(base), nvra), out, "ledger/tag",
+         "%s nvra 不属 %s" % (name, base))
 
 
-def _pkg_tag(name, rec, base, out):
-    tag = release_tag(base)
-    if tag and ".%s." % tag not in rec.get("nvra", ""):
-        bad(out, "ledger/tag", "%s nvra 不属 %s" % (name, base))
+PKG_CHECKS = {
+    "present": _pkg_installed,
+    "available": _pkg_installed,
+    "absent": lambda name, rec, base, out: _pkg_absent(name, rec, out),
+}
 
 
 def check_pkg(name, rec, base, out):
     state = rec.get("state", "")
-    if state not in STATES:
+    fn = PKG_CHECKS.get(state)
+    if fn is None:
         bad(out, "ledger/state", "%s state=%s" % (name, state))
         return
-    if state == "absent":
-        _pkg_absent(name, rec, out)
-        return
-    if rec.get("segment") not in SEGS:
-        bad(out, "ledger/segment", "%s segment=%s"
-            % (name, rec.get("segment")))
-    if _pkg_nvra(name, rec, out):
-        _pkg_tag(name, rec, base, out)
+    fn(name, rec, base, out)
+
+
+STATE_EXPECT = tuple((where, name, want)
+                     for where, names, want in (
+                         ("ledger/core", CORE, "present"),
+                         ("ledger/available", UNPICKED, "available"),
+                         ("ledger/absent", GONE, "absent"))
+                     for name in names)
 
 
 def check_state(seen, out):
     """按三档核对登记状态：核心、刻意不选、基底不提供。"""
-    for where, names, want in (
-            ("ledger/core", CORE, "present"),
-            ("ledger/available", UNPICKED, "available"),
-            ("ledger/absent", GONE, "absent")):
-        for name in names:
-            if seen.get(name) != want:
-                bad(out, where, "%s 未登记为 %s" % (name, want))
+    rows = filter(lambda t: seen.get(t[1]) != t[2], STATE_EXPECT)
+    for where, name, want in rows:
+        bad(out, where, "%s 未登记为 %s" % (name, want))
+
+
+_DUP_NAME = lambda name, seen: not name or name in seen
 
 
 def check_items(led, base, out):
     seen = {}
     for rec in led.get("components", []):
         name = rec.get("name", "")
-        if not name or name in seen:
+        if _DUP_NAME(name, seen):
             bad(out, "ledger/name", "组件名缺失或重复: %s" % name)
             continue
         seen[name] = rec.get("state", "")
@@ -156,59 +177,54 @@ def read_comps(path):
     return {g.findtext("id"): g for g in root.iter("group")}, root
 
 
+def _is_default(r):
+    """packagereq 是否属于默认安装集。"""
+    return r.get("type", "default") in ("mandatory", "default")
+
+
 def reqs(group):
     """组内默认安装包：mandatory 与 default；optional 不在默认集。"""
-    return {r.text for r in group.iter("packagereq")
-            if r.get("type", "default") in ("mandatory", "default")}
+    return {r.text for r in filter(_is_default, group.iter("packagereq"))}
 
 
 def env_ids(root):
-    for node in root.iter("environment"):
-        if node.findtext("id") == ENV:
-            return [g.text for g in node.findall("grouplist/groupid")]
-    return []
+    node = next(filter(lambda n: n.findtext("id") == ENV,
+                       root.iter("environment")), None)
+    ids = node.findall("grouplist/groupid") if node is not None else []
+    return [g.text for g in ids]
 
 
 def closure(groups, ids):
-    seen, want, stack = set(), set(), list(ids)
-    while stack:
-        gid = stack.pop()
-        if gid in seen or gid not in groups:
-            continue
-        seen.add(gid)
-        want.update(reqs(groups[gid]))
-        stack.extend(g.text for g in groups[gid].iter("groupid"))
-    return want
+    return walk_closure(groups, ids, reqs)
 
 
 def ukui_in(groups, pres):
     """{闭包包名: 出现的组数}；可选组也计入，重复声明会让归属不可判定。"""
     out = {}
     for group in groups.values():
-        for req in group.iter("packagereq"):
-            name = req.text or ""
-            if name.startswith("ukui") or name in pres:
+        for item in _req_iter(group):
+            name = _req_name(item)
+            if _ukui_name(name, pres):
                 out[name] = out.get(name, 0) + 1
     return out
 
 
 def _comp_have(have, pres, out):
     for name, num in have.items():
-        if name not in pres:
-            bad(out, "comps/phantom", "%s 不在台账 present 项" % name)
-        if num > 1:
-            bad(out, "comps/dup", "%s 在 %d 个组重复声明" % (name, num))
+        _chk(name not in pres, out, "comps/phantom",
+             "%s 不在台账 present 项" % name)
+        _chk(num > 1, out, "comps/dup",
+             "%s 在 %d 个组重复声明" % (name, num))
 
 
 def _comp_missing(have, pres, out):
     for name in pres:
-        if name not in have:
-            bad(out, "comps/missing", "%s 未进入任何组" % name)
+        _chk(name not in have, out, "comps/missing", "%s 未进入任何组" % name)
 
 
 def _comp_closure(groups, root, pres):
-    return {n for n in closure(groups, env_ids(root))
-            if n.startswith("ukui") or n in pres}
+    names = closure(groups, env_ids(root))
+    return set(filter(lambda n: _ukui_name(n, pres), names))
 
 
 def check_comps(groups, root, pres, out):
@@ -221,17 +237,16 @@ def check_comps(groups, root, pres, out):
 def read_seeds(path):
     names, sect = set(), ""
     for line in Path(path).read_text(encoding="utf-8").splitlines():
-        if line and not line[0].isspace():
-            sect = line.split(":", 1)[0].strip()
-            continue
-        if sect == "packages" and line.strip().startswith("- "):
-            names.add(line.strip()[2:].strip())
+        body = line.strip()
+        if line[:1].strip():
+            sect = body.split(":", 1)[0].strip()
+        elif sect == "packages" and body.startswith("- "):
+            names.add(body[2:].strip())
     return names
 
 
 def check_seeds(have, pres, want, out):
-    have = {name for name in have
-            if name.startswith("ukui") or name in pres}
+    have = set(filter(lambda n: _ukui_name(n, pres), have))
     for name in sorted(have - pres):
         bad(out, "seeds/phantom", "%s 不在台账 present 项" % name)
     for name in sorted(want - have):
@@ -256,25 +271,21 @@ def check_desktop(root, led, out):
         bad(out, "desktop/macro", "airymaxos-release.spec 缺少 "
             "ukui_desktop_version")
         return
-    rec = next((c for c in led.get("components", [])
-                if c.get("name") == "ukui-control-center"), {})
+    comps = led.get("components", [])
+    rec = next(filter(lambda c: c.get("name") == "ukui-control-center", comps), {})
     hit = NVRA.match(rec.get("nvra", ""))
-    if not hit:
-        bad(out, "desktop/nvra", "ukui-control-center nvra=%s"
-            % rec.get("nvra"))
-    elif hit.group(2) != want:
-        bad(out, "desktop/version", "台账 %s != 发行版 %s"
-            % (hit.group(2), want))
+    _chk(not hit, out, "desktop/nvra",
+         "ukui-control-center nvra=%s" % rec.get("nvra"))
+    _chk(_ver_bad(hit, want), out, "desktop/version",
+         "台账 %s != 发行版 %s" % (_hit_ver(hit), want))
 
 
 def read_spec(path):
     """配方前置段的 Name/Version/Release；遇到第一个 % 段即停。"""
     text = re.split(r"(?m)^%", Path(path).read_text(encoding="utf-8"), 1)[0]
     tags = {}
-    for line in text.splitlines():
-        hit = SPEC_TAG.match(line)
-        if hit:
-            tags.setdefault(hit.group(1), hit.group(2))
+    for hit in filter(None, map(SPEC_TAG.match, text.splitlines())):
+        tags.setdefault(hit.group(1), hit.group(2))
     return tuple(map(lambda key: tags.get(key, ""), SPEC_TAGS))
 
 
@@ -289,16 +300,17 @@ def _ledger_map(pres):
 
 
 def _rebuild_ver(name, ver, lver, out):
-    if ver != lver:
-        bad(out, "ukui/version", "%s Version=%s != 台账 %s"
-            % (name, ver, lver))
+    _chk(ver != lver, out, "ukui/version",
+         "%s Version=%s != 台账 %s" % (name, ver, lver))
+
+
+_REL_BAD = lambda rel, lrel: "%" in rel or not re.fullmatch(
+    re.escape(lrel) + r"\.airy\d+", rel)
 
 
 def _rebuild_rel(name, rel, lrel, out):
-    if "%" in rel or not re.fullmatch(re.escape(lrel) + r"\.airy\d+",
-                                      rel):
-        bad(out, "ukui/release", "%s Release=%s 应为 %s.airyN"
-            % (name, rel, lrel))
+    _chk(_REL_BAD(rel, lrel), out, "ukui/release",
+         "%s Release=%s 应为 %s.airyN" % (name, rel, lrel))
 
 
 def _rebuild_one(path, ledger, out):
@@ -322,26 +334,27 @@ def check_rebuild(root, pres, out):
 def _docs_nvra(pres, text, out):
     for rec in pres:
         nvra = rec.get("nvra", "")
-        if nvra not in text:
-            bad(out, "docs/nvra", "%s 未逐字记录" % nvra)
+        _chk(nvra not in text, out, "docs/nvra", "%s 未逐字记录" % nvra)
+
+
+FEAS_MARKS = ("4.24", "ukui-shell", "路线 A", "路线 B", "顺延")
 
 
 def _docs_feas(text, out):
-    for mark in ("4.24", "ukui-shell", "路线 A", "路线 B", "顺延"):
-        if mark not in text:
-            bad(out, "docs/feas", "可行性册缺少 %s" % mark)
+    for mark in filter(lambda m: m not in text, FEAS_MARKS):
+        bad(out, "docs/feas", "可行性册缺少 %s" % mark)
 
 
 def check_docs(docs, pres, out):
     delta = Path(docs) / "ukui-delta.md"
     feas = Path(docs) / "ukui-424-feasibility.md"
-    if not delta.is_file() or not feas.is_file():
+    if not all(map(Path.is_file, (delta, feas))):
         bad(out, "docs/missing", "%s 缺少取证册" % docs)
         return
     text = delta.read_text(encoding="utf-8")
     _docs_nvra(pres, text, out)
-    if "dnf -q repoquery" not in text:
-        bad(out, "docs/recalc", "取证册缺少可复算命令")
+    _chk("dnf -q repoquery" not in text, out, "docs/recalc",
+         "取证册缺少可复算命令")
     _docs_feas(feas.read_text(encoding="utf-8"), out)
 
 
@@ -361,8 +374,8 @@ def locate(root):
 
 def present_of(led):
     """台账中 state=present 的记录，顺序即台账顺序。"""
-    return [c for c in led.get("components", [])
-            if c.get("state") == "present"]
+    comps = led.get("components", [])
+    return list(filter(lambda c: c.get("state") == "present", comps))
 
 
 def survey(root, path, base, out):
@@ -373,7 +386,7 @@ def survey(root, path, base, out):
     check_desktop(root, led, out)
     pres = present_of(led)
     check_rebuild(root, pres, out)
-    names = {c.get("name") for c in pres}
+    names = set(map(lambda c: c.get("name"), pres))
     try:
         groups, xroot = read_comps(
             root / "distro/comps/airymaxos-comps.xml")

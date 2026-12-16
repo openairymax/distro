@@ -57,6 +57,17 @@ SHOWN = (
     "net.ipv4",
 )
 COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+KEYS = tuple(k for k in SHOWN if k != "mem.total_kb") + ("mem.total_kb",)
+
+
+def _rc(ok: bool) -> int:
+    """把布尔结论换成命令退出码。"""
+    return 0 if ok else 1
+
+
+def _gib(val: str) -> str:
+    """把 KiB 文本折成 GiB；非数字原样返回。"""
+    return f"{int(val) / (1 << 20):.1f} GiB" if val.isdigit() else val
 
 
 def paint(text: str, code: str) -> str:
@@ -128,7 +139,7 @@ def stream(argv: list, mark: str, sink) -> bool:
     proc.stderr.close()
     rc = proc.wait()
     if rc != 0:
-        tail = detail[-1] if detail else "no-detail"
+        tail = next(reversed(detail), "no-detail")
         print(paint(f"  {os.path.basename(argv[0])} exit={rc} {tail}", "31"))
     return rc == 0
 
@@ -145,11 +156,11 @@ def greet() -> bool:
 
     stream(argv, OB_MARK, sock)
     title("身份与品牌")
-    keys = [k for k in SHOWN if k != "mem.total_kb"] + ["mem.total_kb"]
+    keys = KEYS
     for key in keys:
         val = space.get(key, "absent").strip('"')
-        if key == "mem.total_kb" and val.isdigit():
-            val = f"{int(val) / (1 << 20):.1f} GiB"
+        if key == "mem.total_kb":
+            val = _gib(val)
         space[key] = val
     for i in range(0, len(keys), 2):
         cell = f"  {paint(f'{keys[i]:<15}', '2')} {clip(space[keys[i]], 24):<24}"
@@ -164,10 +175,11 @@ def greet() -> bool:
 
 
 def show_rows(state: dict) -> None:
-    if not state["rows"]:
+    rows = state["rows"]
+    if not rows:
         return
-    top = max(row[3] for row in state["rows"])
-    for kind, p50, p99, rate in state["rows"]:
+    top = max(rows, key=lambda row: row[3])[3]
+    for kind, p50, p99, rate in rows:
         print(
             f"  {kind:<7} p50 {p50:>7} us  p99 {p99:>7} us  "
             f"{bar(rate, top)}  {human(rate)} rt/s"
@@ -258,7 +270,7 @@ def median(procs: int, argv: list) -> float:
 def levels_for(cpu: str) -> list[int]:
     """取 1/2/4/8 中不超过可用核数的档位；再少也至少留一档。"""
     cores = int(cpu) if str(cpu).isdigit() else 8
-    return [p for p in (1, 2, 4, 8) if p <= cores] or [1]
+    return list(filter(lambda p: p <= cores, (1, 2, 4, 8))) or [1]
 
 
 def print_rows(rows: list[tuple[int, float]], top: float,
@@ -277,7 +289,7 @@ def sweep(cpu: str) -> None:
         return
     title("并发缩放（同机递增进程数，逐级三次取中位）")
     rows = [(procs, median(procs, argv)) for procs in levels_for(cpu)]
-    top = max(row[1] for row in rows)
+    top = max(rows, key=lambda row: row[1])[1]
     print_rows(rows, top, rows[0][1] or 1.0)
 
 
@@ -289,10 +301,10 @@ def selfcheck() -> int:
         print(f"{MARK} check {name}={'present' if argv else 'absent'}")
         if not argv:
             status = "degraded"
-    print(f"{MARK} check tty={1 if sys.stdout.isatty() else 0}")
+    print(f"{MARK} check tty={int(sys.stdout.isatty())}")
     print(f"{MARK} mode=check")
     print(f"{MARK} status={status}")
-    return 0 if status == "ok" else 1
+    return _rc(status == "ok")
 
 
 def hints() -> None:
@@ -350,7 +362,7 @@ def main() -> int:
     print()
     rule()
     print(f"{MARK} status={'ok' if good else 'degraded'}")
-    return 0 if good else 1
+    return _rc(good)
 
 
 if __name__ == "__main__":

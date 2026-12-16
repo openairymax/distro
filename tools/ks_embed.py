@@ -33,9 +33,12 @@ import argparse
 import sys
 from pathlib import Path
 
+from lint_common import line_head, or_else
+
 EINVAL = 5
 MARK = "# %airy-embed: "
 SCRIPTS = frozenset({"pre", "post", "onerror", "traceback"})
+SCRIPT_TAGS = frozenset({"%pre", "%post", "%onerror", "%traceback"})
 SHARED = frozenset({"install-lib.sh", "disk-select.sh", "rtc-sync.sh",
                     "fw-flat.sh"})
 # 数据文件：不执行的静态清单，嵌入时折成 here-doc 落盘，正文不展开。
@@ -43,6 +46,7 @@ SHARED = frozenset({"install-lib.sh", "disk-select.sh", "rtc-sync.sh",
 # 读同一份内容；它的值是一个变量名，由本工具在展开处定义，配方只消费变量
 # ——路径若在配方里再写一遍，早晚一处改一处没改。
 DATA = {"fw-exempt.txt": "airy_fw_exempt"}
+KNOWN = SHARED | frozenset(DATA)
 PRELUDE = "install-lib.sh"
 # 依赖 airy_out/airy_fail 的脚本：展开顺序是语义，lib 必须在它们之前。
 USES_LIB = ("disk-select.sh", "rtc-sync.sh")
@@ -61,20 +65,23 @@ class EmbedError(ValueError):
         self.line = line
 
 
+def need(ok: bool, line: int, msg: str) -> None:
+    """带配方行号的前置校验，失败抛 EmbedError。"""
+    if not ok:
+        raise EmbedError(line, msg)
+
+
 def segments(lines: list[str]) -> list[tuple[str, int, int]]:
     """返回脚本段 (种类, 首行, 末行) —— 末行是 %end，不含下一行。"""
     out: list[tuple[str, int, int]] = []
     kind: str | None = None
     start = 0
     for num, raw in enumerate(lines):
-        word = raw.strip()
-        if not word or word.startswith("#"):
-            continue
-        key = word.split(None, 1)[0]
+        head = line_head(raw)
         if kind is None:
-            if key.startswith("%") and key[1:] in SCRIPTS:
-                kind, start = key[1:], num
-        elif word == "%end":
+            if head in SCRIPT_TAGS:
+                kind, start = head[1:], num
+        elif raw.strip() == "%end":
             out.append((kind, start, num))
             kind = None
     if kind is not None:
@@ -83,8 +90,15 @@ def segments(lines: list[str]) -> list[tuple[str, int, int]]:
 
 
 def seg_kinds(lines: list[str]) -> dict[int, str]:
-    return {num: kind for kind, first, last in segments(lines)
-            for num in range(first, last)}
+    kinds: dict[int, str] = {}
+    for kind, first, last in segments(lines):
+        kinds.update(dict.fromkeys(range(first, last), kind))
+    return kinds
+
+
+def with_eol(text: str) -> str:
+    """保证文本以换行结尾。"""
+    return text if text.endswith("\n") else text + "\n"
 
 
 def data_body(name: str, text: str, line: int) -> str:
@@ -96,37 +110,44 @@ def data_body(name: str, text: str, line: int) -> str:
     """
     var = DATA[name]
     end = "AIRYMAX_DATA_EOF"
-    if any(row.strip() == end for row in text.splitlines()):
+    if end in map(str.strip, text.splitlines()):
         raise EmbedError(line, f"数据文件含 here-doc 终止符: {name}")
-    if not text.endswith("\n"):
-        text += "\n"
     return (var + '="${TMPDIR:-/tmp}/airymax-' + name + '"\n'
             + 'cat >"${' + var + '}" <<\'' + end + "'\n"
-            + text + end + "\n")
+            + with_eol(text) + end + "\n")
+
+
+def alt_path(name: str, base: Path) -> Path | None:
+    """旁路目录里的同名共享文件路径；不在 ALT_DIR 时返回 None。"""
+    dirname = ALT_DIR.get(name)
+    return base.parent / dirname / name if dirname else None
 
 
 def locate(name: str, base: Path) -> Path:
     """共享文件的实际路径：kickstart 目录优先，缺省回落到 ALT_DIR 旁路目录。"""
     path = base / name
-    if path.is_file() or name not in ALT_DIR:
+    alt = alt_path(name, base)
+    if alt is None or path.is_file():
         return path
-    alt = base.parent / ALT_DIR[name] / name
     return alt if alt.is_file() else path
 
 
-def body(name: str, base: Path, line: int) -> str:
-    if name not in SHARED and name not in DATA:
-        raise EmbedError(line, f"未知的共享脚本: {name or '(空)'}")
-    path = locate(name, base)
+def read_shared(path: Path, line: int) -> str:
+    """读取共享文件；失败时带上配方行号转为 EmbedError。"""
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError as err:
         raise EmbedError(line, f"共享脚本读取失败: {err}") from err
-    if MARK in text:
-        raise EmbedError(line, f"共享脚本不得再嵌入: {name}")
+
+
+def body(name: str, base: Path, line: int) -> str:
+    need(name in KNOWN, line, f"未知的共享脚本: {or_else(name, '(空)')}")
+    path = locate(name, base)
+    text = read_shared(path, line)
+    need(MARK not in text, line, f"共享脚本不得再嵌入: {name}")
     if name in DATA:
         return data_body(name, text, line)
-    return text if text.endswith("\n") else text + "\n"
+    return with_eol(text)
 
 
 def expand(text: str, base: Path) -> str:
@@ -139,8 +160,7 @@ def expand(text: str, base: Path) -> str:
         if not word.startswith(MARK):
             out.append(raw)
             continue
-        if num not in kinds:
-            raise EmbedError(num + 1, "嵌入标记不在脚本段内")
+        need(num in kinds, num + 1, "嵌入标记不在脚本段内")
         out.append(body(word[len(MARK):].strip(), base, num + 1))
     return "".join(out)
 
@@ -152,27 +172,33 @@ def seg_marks(lines: list[str], first: int, last: int) -> list[tuple[int, str]]:
             if lines[num].strip().startswith(MARK)]
 
 
+def is_stray(raw: str, num: int, kinds: dict[int, str]) -> bool:
+    """该行的标记是否落在脚本段之外。"""
+    return raw.strip().startswith(MARK) and num not in kinds
+
+
 def stray_issues(lines: list[str],
                  kinds: dict[int, str]) -> list[tuple[int, str]]:
     """段外标记：anaconda 会当注释静默忽略，只有静态检查能发现。"""
     return [(num + 1, "嵌入标记不在脚本段内")
             for num, raw in enumerate(lines)
-            if raw.strip().startswith(MARK) and num not in kinds]
+            if is_stray(raw, num, kinds)]
 
 
 def includes(lines: list[str]) -> list[str]:
     """%include 的路径表，供 %pre 判据判断该段是否在生成存储片段。"""
-    out: list[str] = []
-    for row in lines:
-        word = row.split(None, 1)
-        if row.strip().startswith("%include ") and len(word) > 1:
-            out.append(word[1].strip())
-    return out
+    return [row.split(None, 1)[1].strip()
+            for row in lines if row.strip().startswith("%include ")]
+
+
+def mark_names(marks: list[tuple[int, str]]) -> list[str]:
+    """从段内标记表提取脚本名序列，保持展开顺序。"""
+    return [name for _, name in marks]
 
 
 def order_issues(kind: str, marks: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """先展开 install-lib.sh，再展开依赖它的脚本：顺序即语义。"""
-    names = [name for _, name in marks]
+    names = mark_names(marks)
     issues: list[tuple[int, str]] = []
     for dep in USES_LIB:
         if dep not in names:
@@ -184,13 +210,16 @@ def order_issues(kind: str, marks: list[tuple[int, str]]) -> list[tuple[int, str
     return issues
 
 
+def has_include(block: str, incs: list[str]) -> bool:
+    """段落正文是否引用了任一 %include 片段。"""
+    return any(path in block for path in incs)
+
+
 def pre_issues(lines: list[str], first: int, last: int,
                names: list[str], incs: list[str]) -> list[tuple[int, str]]:
     """%pre 生成存储片段却未嵌入选盘器：选盘规则分叉的形态。"""
-    joined = "\n".join(lines[first:last])
-    if not any(path in joined for path in incs):
-        return []
-    if "disk-select.sh" in names:
+    block = "\n".join(lines[first:last])
+    if not has_include(block, incs) or "disk-select.sh" in names:
         return []
     return [(first + 1, "%pre 生成存储片段但未嵌入选盘器")]
 
@@ -211,8 +240,7 @@ def audit(text: str) -> list[tuple[int, str]]:
         issues.extend(order_issues(kind, marks))
         if kind == "pre":
             issues.extend(
-                pre_issues(lines, first, last, [name for _, name in marks],
-                           incs))
+                pre_issues(lines, first, last, mark_names(marks), incs))
     return sorted(issues)
 
 
@@ -224,7 +252,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--include-dir", type=Path, default=None,
                     help="共享脚本目录，缺省取 src 所在目录")
     args = ap.parse_args(argv)
-    base = args.include_dir if args.include_dir else args.src.parent
+    base = or_else(args.include_dir, args.src.parent)
     try:
         text = args.src.read_text(encoding="utf-8")
         out = expand(text, base)

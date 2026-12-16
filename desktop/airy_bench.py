@@ -44,6 +44,17 @@ import time
 MARK = "AIRYMAX-BENCH"
 CHUNK = 65536
 WARM = 1000
+SOCK_MODE = {"stream": socket.SOCK_STREAM, "dgram": socket.SOCK_DGRAM}
+
+
+def _cpu(default):
+    """可用核数；探测不到时回落到调用方给的缺省。"""
+    return os.cpu_count() or default
+
+
+def _rc(ok: bool) -> int:
+    """把布尔结论换成命令退出码。"""
+    return 0 if ok else 1
 
 
 def say(text: str) -> None:
@@ -60,7 +71,7 @@ def pair(kind: str):
         r1, w1 = os.pipe()
         r2, w2 = os.pipe()
         return (w1, r2), (w2, r1)
-    mode = socket.SOCK_STREAM if kind == "stream" else socket.SOCK_DGRAM
+    mode = SOCK_MODE.get(kind, socket.SOCK_DGRAM)
     left, right = socket.socketpair(socket.AF_UNIX, mode)
     left.settimeout(5)
     right.settimeout(5)
@@ -197,7 +208,7 @@ def fork(procs: int, rounds: int, single: float) -> None:
 
 def selfcheck() -> int:
     status = "ok"
-    emit("check", python=sys.version.split()[0], cpu=os.cpu_count() or "absent")
+    emit("check", python=sys.version.split()[0], cpu=_cpu("absent"))
     for kind in ("pipe", "stream", "dgram"):
         try:
             samples, _ = roundtrip(kind, 200)
@@ -213,7 +224,7 @@ def selfcheck() -> int:
         emit("check.affinity", cpus="absent")
     say("mode=check")
     say(f"status={status}")
-    return 0 if status == "ok" else 1
+    return _rc(status == "ok")
 
 
 def main() -> int:
@@ -232,11 +243,11 @@ def main() -> int:
         say("fail reason=ops-too-small")
         return 2
 
-    procs = args.procs or min(os.cpu_count() or 1, 8)
+    procs = args.procs or min(_cpu(1), 8)
     emit(
         "host",
         kernel=os.uname().release,
-        cpu=os.cpu_count() or "absent",
+        cpu=_cpu("absent"),
         ops=args.ops,
         procs=procs,
         lang="python3",

@@ -30,6 +30,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from lint_common import line_head, or_else, require
+
 DISTRO = Path(__file__).resolve().parents[1]
 EINVAL = 5
 EXPECT = {"esp": "vfat", "boot": "ext4", "swap": "swap", "root": "ext4"}
@@ -110,10 +112,7 @@ def site_block(site: Site) -> str:
 
 def sk_head(raw: str) -> str | None:
     """非空非注释行的首词；空行与整行注释返回 None。"""
-    text = raw.strip()
-    if not text or text.startswith("#"):
-        return None
-    return text.split(None, 1)[0]
+    return line_head(raw) or None
 
 
 def end_before(lines: list[str], start: int, num: int) -> int | None:
@@ -138,6 +137,20 @@ def lead_comment(lines: list[str], start: int) -> int:
     return start
 
 
+def pre_include(lines: list[str]) -> tuple[int, int] | None:
+    """找第一处「最近 %pre 正文写出该 %include 片段」的 (起点, 末点)。"""
+    start = None
+    for num, raw in enumerate(lines):
+        word = sk_head(raw)
+        if word == "%pre":
+            start = num
+        elif word == "%include" and start is not None:
+            path = raw.strip().split(None, 1)[-1]
+            if writes(lines, start, num, path):
+                return start, num
+    return None
+
+
 def include_span(lines: list[str]) -> tuple[int, int]:
     """定位「%pre 选盘 + %include 片段」段，返回首末行号。
 
@@ -145,23 +158,26 @@ def include_span(lines: list[str]) -> tuple[int, int]:
     整段换掉：站点机的分区由 --onpart 显式绑定，不能再让脚本挑盘。只认
     %pre 正文确实写出该文件的情形，避免误删有别的用途的 %pre。
 
-    判定拆成两个独立问题：哪一段 %pre 在前（本函数的 start），以及那一段
-    正文有没有写出这个文件（writes）。原先三件事挤在一个循环里——顺扫时
-    要同时维护「当前段起点」与「本段是否已收尾」，两者在 %pre、%end、
+    判定拆成两个独立问题：哪一段 %pre 在前（pre_include 的 start），以及
+    那一段正文有没有写出这个文件（writes）。原先三件事挤在一个循环里——
+    顺扫时要同时维护「当前段起点」与「本段是否已收尾」，两者在 %pre、%end、
     %include 三种行上互相牵制，多认一种写法就要多压一层分支。
 
     紧贴 %pre 的注释属于该段：它们解释的是选盘规则，留在派生配方里会描述
     一段已经不存在的逻辑。
     """
-    start = None
-    for num, raw in enumerate(lines):
-        word = sk_head(raw)
-        if word == "%pre":
-            start = num
-        elif word == "%include" and start is not None:
-            if writes(lines, start, num, raw.strip().split(None, 1)[-1]):
-                return lead_comment(lines, start), num
-    raise ValueError("产品配方缺少 %pre 选盘段与 %include 引用")
+    span = pre_include(lines)
+    require(span is not None, "产品配方缺少 %pre 选盘段与 %include 引用")
+    start, num = span
+    return lead_comment(lines, start), num
+
+
+def adjust_boot(line: str, disk: str) -> str:
+    """bootloader 行补 MBR 引导盘参数；其余行原样返回。"""
+    head = line.strip()
+    if head.startswith("bootloader ") and "--boot-drive" not in head:
+        return f"{line} --location=mbr --boot-drive={disk}"
+    return line
 
 
 def transform(text: str, site: Site) -> str:
@@ -178,24 +194,18 @@ def transform(text: str, site: Site) -> str:
             out.append(part_block(site))
         if first <= num <= last:
             continue
-        head = line.strip()
-        if head.startswith("bootloader ") and "--boot-drive" not in head:
-            line = f"{line} --location=mbr --boot-drive={site.disk}"
-        if head == "reboot":
-            out.append(site_block(site))
-            out.append("")
-        out.append(line)
+        if line.strip() == "reboot":
+            out.extend([site_block(site), ""])
+        out.append(adjust_boot(line, site.disk))
     return "\n".join(out) + "\n"
 
 
 def probe(path: str) -> tuple[str, str]:
     res = subprocess.run(["lsblk", "-dno", "FSTYPE,TYPE", path],
                          capture_output=True, text=True)
-    if res.returncode != 0:
-        raise ValueError(f"lsblk {path} 失败: {res.stderr.strip()}")
+    require(res.returncode == 0, f"lsblk {path} 失败: {res.stderr.strip()}")
     fields = res.stdout.split()
-    return (fields[0] if fields else "",
-            fields[1] if len(fields) > 1 else "")
+    return tuple((fields + ["", ""])[:2])
 
 
 def check_media(site: Site) -> None:
@@ -206,13 +216,15 @@ def check_media(site: Site) -> None:
     for role in ROLES:
         path = node(site.disk, getattr(site, role))
         fstype, kind = probe(path)
-        if kind != "part":
-            raise ValueError(f"{path} 不是分区（type={kind or 'unknown'}）")
+        require(kind == "part",
+                f"{path} 不是分区（type={or_else(kind, 'unknown')}）")
         want = EXPECT[role]
-        if role == "esp" and fstype != want:
-            raise ValueError(f"{path} fstype={fstype or 'none'}，期望 {want}")
-        if role != "esp" and fstype not in (want, ""):
-            raise ValueError(f"{path} fstype={fstype}，期望 {want} 或空")
+        if role == "esp":
+            require(fstype == want,
+                    f"{path} fstype={or_else(fstype, 'none')}，期望 {want}")
+        else:
+            require(fstype in (want, ""),
+                    f"{path} fstype={fstype}，期望 {want} 或空")
 
 
 def read_ks(iso: Path, work: Path) -> str:
@@ -222,9 +234,8 @@ def read_ks(iso: Path, work: Path) -> str:
                          capture_output=True, text=True)
     # xorriso 用 32 报告 SORRY 级问题（混合镜像的 MBR/GPT 项越过文件末尾），
     # 但文件本身已完整落地，此时内容才是判据，不看返回码。
-    if not out.is_file():
-        raise ValueError(
-            f"提取 /ks.cfg 失败: {(res.stderr or res.stdout).strip()}")
+    require(out.is_file(),
+            f"提取 /ks.cfg 失败: {or_else(res.stderr, res.stdout).strip()}")
     return out.read_text(encoding="utf-8")
 
 
@@ -254,33 +265,46 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def lint(script: str, ks: Path) -> None:
-    if not script:
-        return
+def run_lint(script: str, ks: Path) -> None:
+    """执行外部静态校验脚本并核对返回码。"""
     res = subprocess.run([sys.executable, script, str(ks)],
                          capture_output=True, text=True)
-    if res.returncode != 0:
-        raise ValueError(
+    require(res.returncode == 0,
             f"派生配方未通过静态校验:\n{res.stdout}{res.stderr}")
+
+
+def lint(script: str, ks: Path) -> None:
+    """按需运行外部静态校验；未指定脚本则跳过。"""
+    if script:
+        run_lint(script, ks)
+
+
+def build_site(args: argparse.Namespace) -> Site:
+    """把命令行参数组装成站点派生配置。"""
+    ssid = or_else(args.ssid,
+                   Path(args.ifcfg).name.removeprefix("ifcfg-"))
+    return Site(args.disk, args.esp, args.boot, args.swap, args.root,
+                args.key, args.ifcfg, args.psk, ssid)
+
+
+def write_site(args: argparse.Namespace) -> None:
+    """核对输入与落点，执行配方变换并写出站点配方。"""
+    require(not in_tree(args.out), f"产物不得落在源码区: {args.out}")
+    require(args.iso.is_file(), f"输入 ISO 不存在: {args.iso}")
+    site = build_site(args)
+    if args.probe:
+        check_media(site)
+    args.work.mkdir(parents=True, exist_ok=True)
+    text = transform(read_ks(args.iso, args.work), site)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(text, encoding="utf-8")
+    lint(args.lint, args.out)
 
 
 def main(argv: list[str]) -> int:
     args = parse(argv)
     try:
-        if in_tree(args.out):
-            raise ValueError(f"产物不得落在源码区: {args.out}")
-        if not args.iso.is_file():
-            raise ValueError(f"输入 ISO 不存在: {args.iso}")
-        ssid = args.ssid or Path(args.ifcfg).name.removeprefix("ifcfg-")
-        site = Site(args.disk, args.esp, args.boot, args.swap, args.root,
-                    args.key, args.ifcfg, args.psk, ssid)
-        if args.probe:
-            check_media(site)
-        args.work.mkdir(parents=True, exist_ok=True)
-        text = transform(read_ks(args.iso, args.work), site)
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text, encoding="utf-8")
-        lint(args.lint, args.out)
+        write_site(args)
     except (OSError, ValueError) as err:
         print(f"site_ks: {err}", file=sys.stderr)
         return EINVAL

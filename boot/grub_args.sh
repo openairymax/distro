@@ -226,22 +226,38 @@ read_timeout()
     }' "${defaults}"
 }
 
-verify()
+# 逐词核对一份期望集合：缺失项逐条上报并返回非零，其余调用方据此汇总退出码。
+check_set()
 {
-    local line tok rc=0
-    line=$(read_args)
-    for tok in ${args}; do
-        case " ${line} " in
-        *" ${tok} "*) continue ;;
+    local tok rc=0
+    for tok in $1; do
+        case " $2 " in
+        *" ${4}${tok} "*) continue ;;
         esac
-        note "missing: ${tok}"
+        note "$3: ${4}${tok}"
         rc=1
     done
-    for tok in ${stale}; do
-        case " ${line} " in
+    return "${rc}"
+}
+
+# 逐词核对禁止集合：命中的旧参数逐条上报并返回非零。
+check_stale()
+{
+    local tok rc=0
+    for tok in $1; do
+        case " $2 " in
         *" ${tok} "*) note "stale: ${tok}"; rc=1 ;;
         esac
     done
+    return "${rc}"
+}
+
+verify()
+{
+    local line rc=0
+    line=$(read_args)
+    check_set "${args}" "${line}" missing "" || rc=1
+    check_stale "${stale}" "${line}" || rc=1
     check_consoles "${line}" || rc=1
     [ "$(read_prober)" = true ] || {
         note 'GRUB_DISABLE_OS_PROBER is not true'
@@ -259,29 +275,14 @@ verify()
 # 抢占 /dev/console（285H 的 ttyAMA0），顺序错则 /dev/console 落到串口。
 check_consoles()
 {
-    local line=$1 got= tok d rc=0 last=
-    for tok in ${line}; do
-        case "${tok}" in
-        console=?*) got="${got} ${tok}" ;;
-        esac
-    done
-    for d in ${consoles}; do
-        case " ${got} " in
-        *" console=${d} "*) continue ;;
-        esac
-        note "missing: console=${d}"
-        rc=1
-    done
-    for tok in ${got}; do
-        case " $(console_args) " in
-        *" ${tok} "*) continue ;;
-        esac
-        note "foreign: ${tok}"
-        rc=1
-    done
-    for tok in ${got}; do
-        last=${tok}
-    done
+    local line=$1 got rc=0 last
+    got=$(printf '%s\n' "${line}" | awk '{
+        for (i = 1; i <= NF; i++)
+            if ($i ~ /^console=./) printf " %s", $i
+    }')
+    check_set "${consoles}" "${got}" missing "console=" || rc=1
+    check_set "${got}" "$(console_args)" foreign "" || rc=1
+    last=${got##* }
     [ "${last}" = "$(main_console)" ] || {
         note "order: ${last:-none} is not the primary console"
         rc=1
@@ -506,16 +507,24 @@ sync_font()
 # 品牌副本是活动配置：生成后必须整份覆盖，否则下一次引导仍按旧命令行。
 # install 而非 cp，保持项目统一的落位手法与权限；内容相同则不动，重复调用
 # 不产生写放大。
+# 内容相同则不落盘；覆盖后用 ok/bad 两条文案显式上报是否刷新成功。
+place_file()
+{
+    cmp -s "$1" "$2" && return 0
+    install -m "$3" "$1" "$2" &&
+        note "$4" ||
+        note "$5"
+}
+
 sync_brand()
 {
     local dir copy
     dir=$(brand_dir)
     copy="${dir}/grub.cfg"
     [ -f "${copy}" ] || return 0
-    cmp -s "${cfg}" "${copy}" && return 0
-    install -m 700 "${cfg}" "${copy}" &&
-        note "brand copy refreshed: ${copy}" ||
-        note "brand copy not refreshed: ${copy}"
+    place_file "${cfg}" "${copy}" 700 \
+        "brand copy refreshed: ${copy}" \
+        "brand copy not refreshed: ${copy}"
 }
 
 # GRUB_DEFAULT=saved 的入口名取自品牌目录里的 grubenv，而 grubby 与
@@ -531,10 +540,9 @@ sync_env()
     src="${cfg%/*}/grubenv"
     dst="${dir}/grubenv"
     [ -f "${src}" ] || { note "grubenv absent: ${src}"; return 0; }
-    cmp -s "${src}" "${dst}" && return 0
-    install -m 0600 "${src}" "${dst}" &&
-        note "brand env refreshed: ${dst}" ||
-        note "brand env not refreshed: ${dst}"
+    place_file "${src}" "${dst}" 0600 \
+        "brand env refreshed: ${dst}" \
+        "brand env not refreshed: ${dst}"
 }
 
 if [ "${mode}" = check ]; then

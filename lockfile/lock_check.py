@@ -20,7 +20,10 @@ import argparse
 import re
 import sys
 import xml.etree.ElementTree as ET
+from itertools import chain
 from pathlib import Path
+
+from checklib import walk_closure
 
 ARCH_HEAD = re.compile(r"(?m)^- arch: ")
 SECT_END = re.compile(r"(?m)^  (?:source|module_metadata):$")
@@ -32,8 +35,17 @@ def _field(block, key):
     return hit.group(1) if hit else ""
 
 
+_PKG_PAIR = lambda b: (_field(b, "name"), _field(b, "evr"))
+_PKG_ENTRY = lambda kv: (kv[0], _pkg_map(kv[1]))
+_FLAT_ONE = lambda kv: [("%s:%s" % (kv[0], n), e)
+                        for n, e in kv[1].items()]
+_GID_PAIR = lambda g: (g.findtext("id"), g)
+_TEXT_OF = lambda g: g.text
+_REQ_OK = lambda r: r.get("type", "default") in ("mandatory", "default")
+
+
 def _pkg_map(body):
-    return {_field(b, "name"): _field(b, "evr") for b in PKG_HEAD.split(body)[1:]}
+    return dict(map(_PKG_PAIR, PKG_HEAD.split(body)[1:]))
 
 
 def _arch_bodies(text):
@@ -46,50 +58,39 @@ def _arch_bodies(text):
 
 def packages(path):
     """返回 {arch: {包名: EVR}}，仅含安装集。"""
-    return {arch: _pkg_map(body) for arch, body in _arch_bodies(
-        Path(path).read_text(encoding="utf-8")).items()}
+    bodies = _arch_bodies(Path(path).read_text(encoding="utf-8")).items()
+    return dict(map(_PKG_ENTRY, bodies))
 
 
 def _flat(path):
-    return {"%s:%s" % (arch, name): evr
-            for arch, pkgs in packages(path).items()
-            for name, evr in pkgs.items()}
+    return dict(chain.from_iterable(map(
+        _FLAT_ONE, packages(path).items())))
 
 
 def _group_map(comps):
-    return {g.findtext("id"): g for g in ET.parse(comps).iter("group")}
+    return dict(map(_GID_PAIR, ET.parse(comps).iter("group")))
 
 
 def _env_groups(comps, env):
     """环境默认组；optionlist 是可选组，默认安装集不含。"""
-    for node in ET.parse(comps).iter("environment"):
-        if node.findtext("id") == env:
-            return [g.text for g in node.findall("grouplist/groupid")]
-    raise SystemExit("environment 未定义: %s" % env)
+    node = next(filter(lambda n: n.findtext("id") == env,
+                       ET.parse(comps).iter("environment")), None)
+    if node is None:
+        raise SystemExit("environment 未定义: %s" % env)
+    ids = node.findall("grouplist/groupid")
+    return list(map(_TEXT_OF, ids))
 
 
 def _reqs(group):
     """组内必装包：mandatory 与 default；optional 不在默认安装集。"""
-    return {r.text for r in group.iter("packagereq")
-            if r.get("type", "default") in ("mandatory", "default")}
-
-
-def _closure(groups, ids):
-    seen, want, stack = set(), set(), list(ids)
-    while stack:
-        gid = stack.pop()
-        if gid in seen or gid not in groups:
-            continue
-        seen.add(gid)
-        want.update(_reqs(groups[gid]))
-        stack.extend(g.text for g in groups[gid].iter("groupid"))
-    return want
+    reqs = filter(_REQ_OK, group.iter("packagereq"))
+    return set(map(_TEXT_OF, reqs))
 
 
 def verify(comps, lock, env, local="airymaxos"):
-    want = _closure(_group_map(comps), _env_groups(comps, env))
-    have = {name for pkgs in packages(lock).values() for name in pkgs}
-    ours = {name for name in want - have if name.startswith(local)}
+    want = walk_closure(_group_map(comps), _env_groups(comps, env), _reqs)
+    have = set(chain.from_iterable(packages(lock).values()))
+    ours = set(filter(lambda n: n.startswith(local), want - have))
     missing = sorted(want - have - ours)
     if missing:
         sys.stderr.write("lockfile 缺少 comps 必装包: %s\n" % " ".join(missing))
@@ -101,9 +102,9 @@ def verify(comps, lock, env, local="airymaxos"):
 
 def diff(old, new):
     before, after = _flat(old), _flat(new)
+    both = set(before) & set(after)
     rows = (("新增", sorted(set(after) - set(before))),
-            ("升级", sorted(n for n in set(before) & set(after)
-                            if before[n] != after[n])),
+            ("升级", sorted(filter(lambda n: before[n] != after[n], both))),
             ("移除", sorted(set(before) - set(after))))
     for tag, names in rows:
         print("%s %d" % (tag, len(names)))

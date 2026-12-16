@@ -57,10 +57,13 @@ init_one()
     local idx=$1 rc=0
 
     "${ALSACTL}" init "${idx}" >/dev/null 2>&1 || rc=$?
-    if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 99 ]; then
+    case "${rc}" in
+    0 | 99) ;;
+    *)
         warn "card=${idx} action=init result=fail rc=${rc}"
         return 1
-    fi
+        ;;
+    esac
     say "card=${idx} action=init result=ok rc=${rc}"
 }
 

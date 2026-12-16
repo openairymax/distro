@@ -78,6 +78,12 @@ BAD = 1
 ERR = 2
 SKIP = 77
 
+USAGE = "用法: isohybrid_sync.py [--check|--sync] ISO"
+PLATFORMS = {BIOS_TYPE: "bios", EFI_TYPE: "efi"}
+EMPTY_ENTRY = b"\0" * 16
+GPT_NAME = "ISOHybrid1"
+VERDICTS = {True: ("fixed", OK), False: ("broken", BAD)}
+
 
 class ReadError(Exception):
     pass
@@ -107,20 +113,33 @@ def torito_entries(fh):
     if MAGIC not in br[:40]:
         return None
     cat = struct.unpack_from("<I", br, 71)[0]
-    blk = read_at(fh, cat * BLK, BLK)
+    return parse_catalog(read_at(fh, cat * BLK, BLK))
+
+
+def entry_pair(rec):
+    """条目记录中的 LBA（偏移 8）与扇区数（偏移 6）。"""
+    return (struct.unpack_from("<I", rec, 8)[0],
+            struct.unpack_from("<H", rec, 6)[0])
+
+
+def entry_of(rec, plat):
+    """可引导条目归入其平台键；节头、非条目或其他平台返回 None。"""
+    if all((rec[0] == ENTRY, plat in PLATFORMS)):
+        return PLATFORMS[plat], entry_pair(rec)
+    return None
+
+
+def parse_catalog(blk):
+    """解析引导目录块：节头更新当前平台，各平台只记首个可引导条目。"""
     plat = struct.unpack_from("<B", blk, 1)[0]
     found = {}
-    pos = CAT_OFF
-    while pos + REC_LEN <= BLK:
+    for pos in range(CAT_OFF, BLK - REC_LEN + 1, REC_LEN):
         rec = blk[pos:pos + REC_LEN]
-        pos += REC_LEN
         if rec[0] in SECTIONS:
             plat = rec[1]
-        elif rec[0] == ENTRY and plat in (BIOS_TYPE, EFI_TYPE):
-            key = "bios" if plat == BIOS_TYPE else "efi"
-            if key not in found:
-                found[key] = (struct.unpack_from("<I", rec, 8)[0],
-                              struct.unpack_from("<H", rec, 6)[0])
+        entry = entry_of(rec, plat)
+        if entry:
+            found.setdefault(*entry)
     return found
 
 
@@ -133,7 +152,7 @@ def bip_read(fh, lba):
     """
     head = read_at(fh, lba * BLK, BIP + BIP_LEN)
     pvd, file, length, csum = struct.unpack_from("<IIII", head, BIP)
-    if length <= BIP_SUM or length > BIP_MAX:
+    if not BIP_SUM < length <= BIP_MAX:
         return None
     img = read_at(fh, lba * BLK, length)
     if img[BIP_SUM] != ISOLINUX:
@@ -153,7 +172,7 @@ def bip_sum(img):
 def bip_ok(tab, lba):
     """boot info table 与本条目块号自洽：PVD=16、bi_file=条目块号、校验和相符。"""
     pvd, file, _, csum, img = tab
-    return pvd == PVD_LBA and file == lba and csum == bip_sum(img)
+    return all((pvd == PVD_LBA, file == lba, csum == bip_sum(img)))
 
 
 def mbr_slot(fh):
@@ -176,19 +195,22 @@ def gpt_table(fh):
     return hdr, table, num, size
 
 
+def gpt_row(idx, size, table):
+    """解析一条 GPT 条目为 (索引, first, last, 名称)；空条目返回 None。"""
+    rec = table[idx * size:(idx + 1) * size]
+    if rec[:16] == EMPTY_ENTRY:
+        return None
+    first, last = struct.unpack_from("<QQ", rec, 32)
+    name = rec[56:size].decode("utf-16-le", "ignore").split("\0")[0]
+    return idx, first, last, name
+
+
 def gpt_span(table, num, size):
     """按条目名 ISOHybrid1 返回 (索引, first, last)；缺失则退回长度匹配。"""
-    cand = []
-    for idx in range(num):
-        rec = table[idx * size:(idx + 1) * size]
-        if rec[:16] == b"\0" * 16:
-            continue
-        first, last = struct.unpack_from("<QQ", rec, 32)
-        name = rec[56:size].decode("utf-16-le", "ignore").split("\0")[0]
-        cand.append((idx, first, last, name))
-    for idx, first, last, name in cand:
-        if name == "ISOHybrid1":
-            return idx, first, last
+    rows = map(lambda idx: gpt_row(idx, size, table), range(num))
+    for row in filter(None, rows):
+        if row[3] == GPT_NAME:
+            return row[:3]
     return None
 
 
@@ -234,18 +256,23 @@ def _bip_of(fh, ent):
     return bip_read(fh, ent["bios"][0]) if "bios" in ent else None
 
 
-def survey(fh):
-    if too_small(fh):
-        return None
-    ent = torito_entries(fh)
-    if not ent or "efi" not in ent:
-        return None
+def survey_media(fh, ent):
+    """读取分区表与 boot info，汇总成一份介质签名。"""
     mbr = mbr_slot(fh)
     gpt = gpt_table(fh)
     span = _gpt_span_of(gpt)
     bip = _bip_of(fh, ent)
     return {"lba": ent["efi"][0], "size": ent["efi"][1], "mbr": mbr,
             "gpt": span, "bios": ent.get("bios"), "bip": bip}
+
+
+def survey(fh):
+    if too_small(fh):
+        return None
+    ent = torito_entries(fh)
+    if not ent or "efi" not in ent:
+        return None
+    return survey_media(fh, ent)
 
 
 def _rep_mbr(sig):
@@ -260,6 +287,10 @@ def _rep_gpt(sig):
         print(f"gpt: slot={idx + 1} first={first} last={last}")
 
 
+def _bip_state(tab, lba):
+    return {True: "ok", False: "stale"}[bip_ok(tab, lba)]
+
+
 def _rep_bios(sig):
     if not sig["bios"]:
         print("bios: absent")
@@ -271,7 +302,7 @@ def _rep_bios(sig):
     pvd, file, length, csum, _ = sig["bip"]
     print(f"bios: lba2048={lba} sectors512={sectors} bi_pvd={pvd} "
           f"bi_file={file} bi_length={length} bi_csum=0x{csum:08x} "
-          f"bootinfo={'ok' if bip_ok(sig['bip'], lba) else 'stale'}")
+          f"bootinfo={_bip_state(sig['bip'], lba)}")
 
 
 def report(sig):
@@ -283,43 +314,49 @@ def report(sig):
 
 
 def _mbr_ok(sig, want, want_size):
-    return sig["mbr"][1] == want and sig["mbr"][2] == want_size
+    return all((sig["mbr"][1] == want, sig["mbr"][2] == want_size))
 
 
 def _gpt_ok(sig, want, want_size):
-    return (sig["gpt"][1] == want and
-            sig["gpt"][2] - sig["gpt"][1] + 1 == want_size)
+    return all((sig["gpt"][1] == want,
+                sig["gpt"][2] - sig["gpt"][1] + 1 == want_size))
 
 
 def _bip_stale(sig):
-    return (sig["bios"] and sig["bip"]
-            and not bip_ok(sig["bip"], sig["bios"][0]))
+    bios, bip = sig["bios"], sig["bip"]
+    if not all((bios, bip)):
+        return False
+    return not bip_ok(bip, bios[0])
+
+
+def want_range(sig):
+    """El Torito 条目对应的 512 字节起始扇区与扇区数。"""
+    return sig["lba"] * (BLK // SECT), sig["size"]
 
 
 def aligned(sig):
-    want = sig["lba"] * (BLK // SECT)
-    want_size = sig["size"]
-    if not sig["mbr"] or not sig["gpt"]:
+    if not all((sig["mbr"], sig["gpt"])):
         return False
-    if _bip_stale(sig):
-        return False
+    want, want_size = want_range(sig)
     return all((_mbr_ok(sig, want, want_size),
-                _gpt_ok(sig, want, want_size)))
+                _gpt_ok(sig, want, want_size),
+                not _bip_stale(sig)))
 
 
 def uefi_only(sig):
     """纯 UEFI 介质：无 BIOS 腿且从未登记 MBR/GPT，没有可对齐的对象。"""
-    return not sig["bios"] and not sig["mbr"] and not sig["gpt"]
+    return not any((sig["bios"], sig["mbr"], sig["gpt"]))
 
 
-def _ok_state(sig):
+def _verdict(sig):
+    """无需修复时的收场状态；需继续处理返回 (None, None)。"""
     if uefi_only(sig):
-        print("status: uefi-only")
-        return OK
+        return "uefi-only", OK
     if aligned(sig):
-        print("status: ok")
-        return OK
-    return None
+        return "ok", OK
+    if not all((sig["mbr"], sig["gpt"])):
+        return "mismatch", BAD
+    return None, None
 
 
 def _screen(fh):
@@ -328,41 +365,39 @@ def _screen(fh):
     if sig is None:
         return None, SKIP
     report(sig)
-    early = _ok_state(sig)
-    if early is not None:
-        return None, early
-    if not sig["mbr"] or not sig["gpt"]:
-        print("status: mismatch")
-        return None, BAD
-    return sig, None
+    word, code = _verdict(sig)
+    if word is None:
+        return sig, None
+    print(f"status: {word}")
+    return None, code
 
 
 def _fix_mbr(fh, sig, want):
-    if sig["mbr"][1] != want or sig["mbr"][2] != sig["size"]:
-        patch_mbr(fh, want, sig["size"])
-        return "mbr"
-    return None
+    if _mbr_ok(sig, want, sig["size"]):
+        return None
+    patch_mbr(fh, want, sig["size"])
+    return "mbr"
 
 
 def _fix_gpt(fh, sig, want):
-    if sig["gpt"][1] != want or sig["gpt"][2] != want + sig["size"] - 1:
-        patch_gpt(fh, want, sig["size"])
-        return "gpt"
-    return None
+    if _gpt_ok(sig, want, sig["size"]):
+        return None
+    patch_gpt(fh, want, sig["size"])
+    return "gpt"
 
 
 def _fix_bip(fh, sig):
-    if sig["bios"] and sig["bip"] and not bip_ok(sig["bip"], sig["bios"][0]):
-        patch_bip(fh, sig["bios"][0], sig["bip"])
-        return "bootinfo"
-    return None
+    if not _bip_stale(sig):
+        return None
+    patch_bip(fh, sig["bios"][0], sig["bip"])
+    return "bootinfo"
 
 
 def _patch(fh, sig, want):
     """MBR、GPT、boot info 三处各判各的，只动对不上的那几处。"""
-    return [note for note in (_fix_mbr(fh, sig, want),
+    return list(filter(None, (_fix_mbr(fh, sig, want),
                               _fix_gpt(fh, sig, want),
-                              _fix_bip(fh, sig)) if note]
+                              _fix_bip(fh, sig))))
 
 
 def sync(path):
@@ -370,14 +405,14 @@ def sync(path):
         sig, early = _screen(fh)
         if early is not None:
             return early
-        want = sig["lba"] * (BLK // SECT)
+        want, size = want_range(sig)
         notes = "+".join(_patch(fh, sig, want))
-        print(f"sync: {notes} -> start={want} size={sig['size']}")
+        print(f"sync: {notes} -> start={want} size={size}")
         done = survey(fh)
         report(done)
-        fixed = aligned(done)
-        print(f"status: {'fixed' if fixed else 'broken'}")
-        return OK if fixed else BAD
+        word, code = VERDICTS[aligned(done)]
+        print(f"status: {word}")
+        return code
 
 
 def check(path):
@@ -389,24 +424,13 @@ def check(path):
         return BAD
 
 
-def main(argv):
-    mode = check
-    args = []
-    for arg in argv:
-        if arg == "--sync":
-            mode = sync
-        elif arg == "--check":
-            mode = check
-        elif arg in ("-h", "--help"):
-            print("用法: isohybrid_sync.py [--check|--sync] ISO")
-            return OK
-        elif arg.startswith("-"):
-            print(f"isohybrid_sync: 未知参数 {arg}", file=sys.stderr)
-            return ERR
-        else:
-            args.append(arg)
+MODES = {"--sync": sync, "--check": check}
+HELP = ("-h", "--help")
+
+
+def run_mode(mode, args):
     if len(args) != 1:
-        print("用法: isohybrid_sync.py [--check|--sync] ISO", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return ERR
     path = Path(args[0])
     if not path.is_file():
@@ -417,6 +441,23 @@ def main(argv):
     except ReadError as exc:
         print(f"isohybrid_sync: {exc}", file=sys.stderr)
         return ERR
+
+
+def main(argv):
+    mode = check
+    args = []
+    for arg in argv:
+        if arg in MODES:
+            mode = MODES[arg]
+        elif arg in HELP:
+            print(USAGE)
+            return OK
+        elif arg.startswith("-"):
+            print(f"isohybrid_sync: 未知参数 {arg}", file=sys.stderr)
+            return ERR
+        else:
+            args.append(arg)
+    return run_mode(mode, args)
 
 
 if __name__ == "__main__":

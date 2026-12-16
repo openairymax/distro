@@ -26,7 +26,11 @@ OUT="${HERE}/rpms.lock.yaml"
 COMPS="${ROOT}/comps/airymaxos-comps.xml"
 ENV_ID="airymax-workstation"
 
-die() { echo "错误: $*" >&2; exit 1; }
+die()
+{
+    echo "错误: $*" >&2
+    exit 1
+}
 
 command -v rpm-lockfile-prototype >/dev/null 2>&1 ||
     die "缺少 rpm-lockfile-prototype（pip install rpm-lockfile-prototype）"

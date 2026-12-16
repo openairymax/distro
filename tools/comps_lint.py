@@ -31,9 +31,10 @@ from __future__ import annotations
 import re
 import sys
 import xml.etree.ElementTree as ET
+from operator import itemgetter
 from pathlib import Path
 
-from lint_common import Issue, dump, report
+from lint_common import Issue, dump, emit_all, emit_if, or_else, report
 
 PUBLIC = "-//Airymax//DTD Comps 1.0//EN"
 SYSTEM = "comps.dtd"
@@ -55,22 +56,16 @@ CORE = "airymax-core"
 CORE_REF = "@" + CORE
 CORE_NEEDS = ("grub2-tools", "chrony")
 NOCORE = "--nocore"
+BOOL_TAGS = ("default", "uservisible")
+REF_TAGS = ("grouplist", "optionlist")
 
 
 def text_of(node: ET.Element, tag: str) -> str:
-    return (node.findtext(tag) or "").strip()
+    return or_else(node.findtext(tag), "").strip()
 
 
-def tag_line(lines: list[str], tag: str, text: str) -> int:
-    needle = f"<{tag}>{text}</{tag}>"
-    for num, raw in enumerate(lines, 1):
-        if needle in raw:
-            return num
-    return 1
-
-
-def pkg_line(lines: list[str], name: str) -> int:
-    needle = f">{name}</packagereq>"
+def find_line(lines: list[str], needle: str) -> int:
+    """返回首个包含 needle 的行号；找不到退回第 1 行。"""
     for num, raw in enumerate(lines, 1):
         if needle in raw:
             return num
@@ -82,21 +77,26 @@ def check_doctype(text: str, issues: list[Issue]) -> None:
     if not hit:
         issues.append(Issue("C002", 1, "missing comps DOCTYPE"))
         return
-    if hit.group(1) != PUBLIC:
-        issues.append(Issue("C002", 1, f"bad public id: {hit.group(1)}"))
-    if hit.group(2) != SYSTEM:
-        issues.append(Issue("C002", 1, f"bad system id: {hit.group(2)}"))
+    emit_all(issues, (
+        (hit.group(1) != PUBLIC, "C002", 1,
+         f"bad public id: {hit.group(1)}"),
+        (hit.group(2) != SYSTEM, "C002", 1,
+         f"bad system id: {hit.group(2)}"),
+    ))
+
+
+def comment_issue(text: str, hit: re.Match[str]) -> Issue | None:
+    """注释体含 `--` 时生成 C015 问题，行号取注释起点所在行。"""
+    if "--" not in hit.group(1):
+        return None
+    num = text.count("\n", 0, hit.start()) + 1
+    return Issue("C015", num, "XML comment must not contain '--'")
 
 
 def comment_issues(text: str) -> list[Issue]:
     """XML 注释体不允许出现双连字符，否则 XML 解析器直接拒绝整份文档。"""
-    issues: list[Issue] = []
-    for hit in COMMENT.finditer(text):
-        if "--" in hit.group(1):
-            num = text.count("\n", 0, hit.start()) + 1
-            issues.append(Issue("C015", num,
-                                "XML comment must not contain '--'"))
-    return issues
+    hits = COMMENT.finditer(text)
+    return list(filter(None, map(lambda hit: comment_issue(text, hit), hits)))
 
 
 def grp_id(grp: ET.Element, seen: set[str],
@@ -105,88 +105,111 @@ def grp_id(grp: ET.Element, seen: set[str],
     if not gid:
         issues.append(Issue("C003", 1, "group without id"))
         return ""
-    line = tag_line(lines, "id", gid)
-    if not PKGNAME.match(gid):
-        issues.append(Issue("C003", line, f"bad group id: {gid}"))
-    if gid in seen:
-        issues.append(Issue("C003", line, f"duplicate group id: {gid}"))
+    line = find_line(lines, f"<id>{gid}</id>")
+    emit_all(issues, (
+        (not PKGNAME.match(gid), "C003", line, f"bad group id: {gid}"),
+        (gid in seen, "C003", line, f"duplicate group id: {gid}"),
+    ))
     seen.add(gid)
     return gid
 
 
 def grp_body(grp: ET.Element, gid: str,
              lines: list[str], issues: list[Issue]) -> None:
-    line = tag_line(lines, "id", gid)
-    if grp.find("name") is None:
-        issues.append(Issue("C005", line, f"group {gid}: missing name"))
+    line = find_line(lines, f"<id>{gid}</id>")
     pkglist = grp.find("packagelist")
-    if pkglist is None:
-        issues.append(Issue("C005", line, f"group {gid}: missing packagelist"))
-    elif pkglist.find("packagereq") is None:
-        issues.append(Issue("C005", line, f"group {gid}: empty packagelist"))
+    empty = pkglist is not None and pkglist.find("packagereq") is None
+    emit_all(issues, (
+        (grp.find("name") is None, "C005", line,
+         f"group {gid}: missing name"),
+        (pkglist is None, "C005", line,
+         f"group {gid}: missing packagelist"),
+        (empty, "C005", line, f"group {gid}: empty packagelist"),
+    ))
 
 
 def req_name(name: str, seen: set[str], gid: str,
              line: int, issues: list[Issue]) -> None:
-    if not PKGNAME.match(name):
-        issues.append(Issue("C006", line, f"group {gid}: bad package "
-                                         f"{name!r}"))
-    if name in seen:
-        issues.append(Issue("C006", line, f"group {gid}: duplicate package "
-                                         f"{name}"))
+    emit_all(issues, (
+        (not PKGNAME.match(name), "C006", line,
+         f"group {gid}: bad package {name!r}"),
+        (name in seen, "C006", line,
+         f"group {gid}: duplicate package {name}"),
+    ))
     seen.add(name)
 
 
 def req_kind(req: ET.Element, gid: str,
              line: int, issues: list[Issue]) -> None:
     kind = req.get("type", "default")
-    if kind not in TYPES:
-        issues.append(Issue("C006", line, f"group {gid}: bad type {kind}"))
+    emit_if(issues, kind not in TYPES, "C006", line,
+            f"group {gid}: bad type {kind}")
+
+
+def up_hit(name: str, item: str) -> bool:
+    """包名等于上游身份包，或属于它的子包。"""
+    return any((name == item, name.startswith(item + "-")))
 
 
 def upstream_pkg(name: str) -> bool:
-    return any(name == item or name.startswith(item + "-")
-               for item in UPSTREAM)
+    return any(map(lambda item: up_hit(name, item), UPSTREAM))
 
 
 def grp_pkgs(grp: ET.Element, gid: str,
              lines: list[str], issues: list[Issue]) -> None:
     seen: set[str] = set()
     for req in grp.findall("packagelist/packagereq"):
-        name = (req.text or "").strip()
-        line = pkg_line(lines, name)
+        name = or_else(req.text, "").strip()
+        line = find_line(lines, f">{name}</packagereq>")
         req_name(name, seen, gid, line, issues)
         req_kind(req, gid, line, issues)
-        if upstream_pkg(name):
-            issues.append(Issue("C011", line,
-                                f"group {gid}: upstream package {name}"))
+        emit_if(issues, upstream_pkg(name), "C011", line,
+                f"group {gid}: upstream package {name}")
+
+
+def bad_ref(name: str, gid: str, gids: set[str]) -> bool:
+    """组引用既不能指向自身，也不能指向未定义的组。"""
+    return any((name == gid, name not in gids))
 
 
 def grp_refs(grp: ET.Element, gid: str, gids: set[str],
              lines: list[str], issues: list[Issue]) -> list[str]:
     edges: list[str] = []
-    for tag in ("grouplist", "optionlist"):
+    for tag in REF_TAGS:
         for ref in grp.findall(f"{tag}/groupid"):
-            name = (ref.text or "").strip()
-            if name == gid or name not in gids:
-                issues.append(Issue("C007", tag_line(lines, "groupid", name),
-                                    f"group {gid}: bad group ref {name}"))
+            name = or_else(ref.text, "").strip()
+            if bad_ref(name, gid, gids):
+                issues.append(Issue(
+                    "C007", find_line(lines, f"<groupid>{name}</groupid>"),
+                    f"group {gid}: bad group ref {name}"))
                 continue
             edges.append(name)
     return edges
+
+
+def cycle_issue(path: list[str], nxt: str, lines: list[str]) -> Issue:
+    """把回到 nxt 的环从路径里切出来，生成 C010 问题。"""
+    cycle = path[path.index(nxt):] + [nxt]
+    return Issue("C010", find_line(lines, f"<groupid>{nxt}</groupid>"),
+                 f"group cycle: {' -> '.join(cycle)}")
+
+
+def visit_edges(gid: str, edges: dict[str, list[str]],
+                state: dict[str, int], path: list[str],
+                lines: list[str], issues: list[Issue]) -> None:
+    for nxt in edges.get(gid, []):
+        mark = state.get(nxt, 0)
+        if mark == 1:
+            issues.append(cycle_issue(path, nxt, lines))
+        elif mark == 0:
+            walk_cycle(nxt, edges, state, path, lines, issues)
 
 
 def walk_cycle(gid: str, edges: dict[str, list[str]], state: dict[str, int],
                path: list[str], lines: list[str], issues: list[Issue]) -> None:
     state[gid] = 1
     path.append(gid)
-    for nxt in edges.get(gid, []):
-        if state.get(nxt, 0) == 1:
-            cycle = path[path.index(nxt):] + [nxt]
-            issues.append(Issue("C010", tag_line(lines, "groupid", nxt),
-                                f"group cycle: {' -> '.join(cycle)}"))
-        elif state.get(nxt, 0) == 0:
-            walk_cycle(nxt, edges, state, path, lines, issues)
+    visit_edges(gid, edges, state, path, lines, issues)
     path.pop()
     state[gid] = 2
 
@@ -200,17 +223,17 @@ def check_cycles(edges: dict[str, list[str]], lines: list[str],
 
 
 def _core_kinds(grp: ET.Element) -> dict[str, str]:
-    return {(req.text or "").strip(): req.get("type", "default")
+    return {or_else(req.text, "").strip(): req.get("type", "default")
             for req in grp.findall("packagelist/packagereq")}
 
 
 def check_core(grp: ET.Element, gid: str,
                lines: list[str], issues: list[Issue]) -> None:
     kinds = _core_kinds(grp)
+    line = find_line(lines, f"<id>{gid}</id>")
     for name in CORE_NEEDS:
-        if kinds.get(name, "optional") == "optional":
-            issues.append(Issue("C014", tag_line(lines, "id", gid),
-                                f"group {gid}: {name} must be installed"))
+        emit_if(issues, kinds.get(name, "optional") == "optional",
+                "C014", line, f"group {gid}: {name} must be installed")
 
 
 def _group_ids(root: ET.Element, gids: set[str], lines: list[str],
@@ -219,18 +242,30 @@ def _group_ids(root: ET.Element, gids: set[str], lines: list[str],
         grp_id(grp, gids, lines, issues)
 
 
+def core_check(grp: ET.Element, gid: str, lines: list[str],
+               issues: list[Issue]) -> None:
+    """只有基础系统组需要核对安装器隐式需求。"""
+    if gid == CORE:
+        check_core(grp, gid, lines, issues)
+
+
+def add_group(grp: ET.Element, gids: set[str], lines: list[str],
+              issues: list[Issue],
+              edges: dict[str, list[str]]) -> None:
+    gid = text_of(grp, "id")
+    if not gid:
+        return
+    grp_body(grp, gid, lines, issues)
+    grp_pkgs(grp, gid, lines, issues)
+    core_check(grp, gid, lines, issues)
+    edges[gid] = grp_refs(grp, gid, gids, lines, issues)
+
+
 def _group_edges(root: ET.Element, gids: set[str], lines: list[str],
                  issues: list[Issue]) -> dict[str, list[str]]:
     edges: dict[str, list[str]] = {}
     for grp in root.findall("group"):
-        gid = text_of(grp, "id")
-        if not gid:
-            continue
-        grp_body(grp, gid, lines, issues)
-        grp_pkgs(grp, gid, lines, issues)
-        if gid == CORE:
-            check_core(grp, gid, lines, issues)
-        edges[gid] = grp_refs(grp, gid, gids, lines, issues)
+        add_group(grp, gids, lines, issues, edges)
     return edges
 
 
@@ -249,28 +284,29 @@ def env_id(env: ET.Element, gids: set[str], seen: set[str],
     if not eid:
         issues.append(Issue("C004", 1, "environment without id"))
         return ""
-    line = tag_line(lines, "id", eid)
-    if eid in seen or eid in gids:
-        issues.append(Issue("C004", line, f"duplicate environment id: {eid}"))
-    if not PKGNAME.match(eid):
-        issues.append(Issue("C004", line, f"bad environment id: {eid}"))
+    line = find_line(lines, f"<id>{eid}</id>")
+    emit_all(issues, (
+        (any((eid in seen, eid in gids)), "C004", line,
+         f"duplicate environment id: {eid}"),
+        (not PKGNAME.match(eid), "C004", line,
+         f"bad environment id: {eid}"),
+    ))
     seen.add(eid)
     return eid
 
 
 def env_body(env: ET.Element, eid: str, gids: set[str],
              lines: list[str], issues: list[Issue]) -> None:
-    line = tag_line(lines, "id", eid)
-    if env.find("grouplist") is None:
-        issues.append(Issue("C007", line, f"environment {eid}: "
-                                          f"missing grouplist"))
+    line = find_line(lines, f"<id>{eid}</id>")
+    emit_if(issues, env.find("grouplist") is None, "C007", line,
+            f"environment {eid}: missing grouplist")
     refs = env.findall("grouplist/groupid")
     refs += env.findall("optionlist/groupid")
     for ref in refs:
-        name = (ref.text or "").strip()
-        if name not in gids:
-            issues.append(Issue("C007", tag_line(lines, "groupid", name),
-                                f"environment {eid}: undefined group {name}"))
+        name = or_else(ref.text, "").strip()
+        emit_if(issues, name not in gids, "C007",
+                find_line(lines, f"<groupid>{name}</groupid>"),
+                f"environment {eid}: undefined group {name}")
 
 
 def check_envs(root: ET.Element, gids: set[str], lines: list[str],
@@ -288,17 +324,22 @@ def check_bool(grp: ET.Element, gid: str, tag: str,
     if val is None:
         return
     val = val.strip()
-    if val not in BOOL:
-        issues.append(Issue("C008", tag_line(lines, tag, val),
-                            f"group {gid}: {tag}={val}"))
+    emit_if(issues, val not in BOOL, "C008",
+            find_line(lines, f"<{tag}>{val}</{tag}>"),
+            f"group {gid}: {tag}={val}")
+
+
+def grp_bools(grp: ET.Element, lines: list[str],
+              issues: list[Issue]) -> None:
+    gid = text_of(grp, "id")
+    for tag in BOOL_TAGS:
+        check_bool(grp, gid, tag, lines, issues)
 
 
 def check_bools(root: ET.Element, lines: list[str],
                 issues: list[Issue]) -> None:
     for grp in root.findall("group"):
-        gid = text_of(grp, "id")
-        for tag in ("default", "uservisible"):
-            check_bool(grp, gid, tag, lines, issues)
+        grp_bools(grp, lines, issues)
 
 
 Sect = tuple[int, str, list[tuple[int, str]]]
@@ -314,26 +355,27 @@ def ks_sects(lines: list[str]) -> list[Sect]:
             live, head = True, num
             opts = line[len("%packages"):].strip()
             items = []
-        elif live and line == "%end":
+        elif all((live, line == "%end")):
             sects.append((head, opts, items))
             live = False
-        elif live and line:
+        elif all((live, line)):
             items.append((num, line))
     return sects
 
 
 def check_env_ref(ref: str, num: int, eids: set[str],
                   issues: list[Issue]) -> None:
-    if ref not in eids:
-        issues.append(Issue("C009", num, f"undefined environment @^{ref}"))
+    emit_if(issues, ref not in eids, "C009", num,
+            f"undefined environment @^{ref}")
 
 
 def check_grp_ref(ref: str, num: int, gids: set[str], eids: set[str],
                   issues: list[Issue]) -> None:
-    if ref in eids:
-        issues.append(Issue("C009", num, f"use @^{ref} for environment"))
-    elif ref.startswith("airymax-") and ref not in gids:
-        issues.append(Issue("C009", num, f"undefined group @{ref}"))
+    emit_if(issues, ref in eids, "C009", num,
+            f"use @^{ref} for environment")
+    emit_if(issues, all((ref.startswith("airymax-"), ref not in gids,
+                         ref not in eids)), "C009", num,
+            f"undefined group @{ref}")
 
 
 def check_ref(line: str, num: int, gids: set[str], eids: set[str],
@@ -349,14 +391,21 @@ def check_ref(line: str, num: int, gids: set[str], eids: set[str],
 def check_base(name: str, sect: Sect, gids: set[str],
                issues: list[Issue]) -> None:
     head, opts, items = sect
-    if NOCORE in opts.split():
-        if CORE_REF not in [spec for _num, spec in items]:
-            issues.append(Issue("C013", head,
-                                f"{name}: %packages {NOCORE} without "
-                                f"{CORE_REF}"))
-    elif "core" not in gids:
-        issues.append(Issue("C012", head,
-                            f"{name}: implicit @core undefined in comps"))
+    nocore = NOCORE in opts.split()
+    specs = tuple(map(itemgetter(1), items))
+    emit_all(issues, (
+        (all((nocore, CORE_REF not in specs)), "C013", head,
+         f"{name}: %packages {NOCORE} without {CORE_REF}"),
+        (all((not nocore, "core" not in gids)), "C012", head,
+         f"{name}: implicit @core undefined in comps"),
+    ))
+
+
+def walk_sect(name: str, sect: Sect, gids: set[str], eids: set[str],
+              issues: list[Issue]) -> None:
+    check_base(name, sect, gids, issues)
+    for num, line in sect[2]:
+        check_ref(line, num, gids, eids, issues)
 
 
 def _walk_file(path: Path, gids: set[str], eids: set[str],
@@ -367,9 +416,7 @@ def _walk_file(path: Path, gids: set[str], eids: set[str],
         issues.append(Issue("C009", 1, f"cannot read {path.name}: {err}"))
         return
     for sect in ks_sects(lines):
-        check_base(path.name, sect, gids, issues)
-        for num, line in sect[2]:
-            check_ref(line, num, gids, eids, issues)
+        walk_sect(path.name, sect, gids, eids, issues)
 
 
 def walk_ks(base: Path, gids: set[str], eids: set[str],
@@ -378,18 +425,27 @@ def walk_ks(base: Path, gids: set[str], eids: set[str],
         _walk_file(path, gids, eids, issues)
 
 
+def parse_comps(text: str, issues: list[Issue]) -> ET.Element | None:
+    """解析 XML 并核对根元素；失败时登记 C001 并返回 None。"""
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as err:
+        issues.append(Issue("C001", err.position[0],
+                            f"XML parse error: {err}"))
+        return None
+    if root.tag != "comps":
+        issues.append(Issue("C001", 1, f"root is {root.tag}, want comps"))
+        return None
+    return root
+
+
 def lint_text(text: str, base: Path) -> list[Issue]:
     lines = text.splitlines()
     issues: list[Issue] = []
     check_doctype(text, issues)
     issues.extend(comment_issues(text))
-    try:
-        root = ET.fromstring(text)
-    except ET.ParseError as err:
-        issues.append(Issue("C001", err.position[0], f"XML parse error: {err}"))
-        return issues
-    if root.tag != "comps":
-        issues.append(Issue("C001", 1, f"root is {root.tag}, want comps"))
+    root = parse_comps(text, issues)
+    if root is None:
         return issues
     gids = check_groups(root, lines, issues)
     eids = check_envs(root, gids, lines, issues)
@@ -426,21 +482,34 @@ def _dtd_total(base: Path) -> int | None:
     return dump(dtd, dtd_issues)
 
 
+def get_targets(argv: list[str], base: Path) -> list[Path]:
+    """命令行给出的目标文件；未给出时取 comps 目录下全部 XML。"""
+    targets = [Path(arg) for arg in argv[1:]]
+    if targets:
+        return targets
+    return sorted((base / "comps").glob("*.xml"))
+
+
+def lint_total(targets: list[Path], base: Path) -> int | None:
+    """汇总目标与 DTD 的问题数；任一步读取失败返回 None。"""
+    total = _lint_all(targets, base)
+    if total is None:
+        return None
+    extra = _dtd_total(base)
+    if extra is None:
+        return None
+    return total + extra
+
+
 def main(argv: list[str]) -> int:
     base = Path(__file__).resolve().parent.parent
-    targets = [Path(arg) for arg in argv[1:]]
-    if not targets:
-        targets = sorted((base / "comps").glob("*.xml"))
+    targets = get_targets(argv, base)
     if not targets:
         print("comps_lint: no comps file found", file=sys.stderr)
         return 2
-    total = _lint_all(targets, base)
+    total = lint_total(targets, base)
     if total is None:
         return 2
-    extra = _dtd_total(base)
-    if extra is None:
-        return 2
-    total += extra
     return report("comps_lint", total)
 
 

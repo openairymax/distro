@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 
 import lineyaml
+from checklib import bad, say, chk as _chk
 
 SP = re.compile(r"^openEuler-(\d+)\.(\d+)-LTS-SP(\d+)$")
 TOKEN = re.compile(r"openEuler[- ](\d+\.\d+)[- ]LTS[- ]SP(\d+)")
@@ -39,14 +40,6 @@ KERNEL = "6.6"
 ARCH = "x86_64"
 
 
-def say(msg):
-    print(msg)
-
-
-def bad(out, code, msg):
-    out.append("%s: %s" % (code, msg))
-
-
 def day(text):
     """解析 YYYY-MM-DD；不可解析返回 None。"""
     try:
@@ -55,53 +48,54 @@ def day(text):
         return None
 
 
-def _schema_policy(pol, dl, out):
-    if pol.get("kind") != "large-sp-only":
-        bad(out, "schema/policy", "kind=%s" % pol.get("kind", ""))
-    if day(pol.get("eol-covers", "")) != dl:
-        bad(out, "schema/policy",
-            "eol-covers=%s != deadline" % pol.get("eol-covers", ""))
+SCHEMA_RULES = (
+    (lambda dat: day(dat.get("deadline", "")) is not None,
+     "schema/deadline", lambda dat: dat.get("deadline", "")),
+    (lambda dat: SP.match(dat.get("selected", "")) is not None,
+     "schema/selected", lambda dat: dat.get("selected", "")),
+    (lambda dat: dat.get("arch", "") == ARCH,
+     "schema/arch", lambda dat: dat.get("arch", "")),
+    (lambda dat: dat.get("kernel_line", "") == KERNEL,
+     "schema/kernel", lambda dat: dat.get("kernel_line", "")),
+    (lambda dat: dat.get("policy", {}).get("kind") == "large-sp-only",
+     "schema/policy",
+     lambda dat: "kind=%s" % dat.get("policy", {}).get("kind", "")),
+    (lambda dat: day(dat.get("policy", {}).get("eol-covers", ""))
+     == day(dat.get("deadline", "")),
+     "schema/policy",
+     lambda dat: "eol-covers=%s != deadline"
+     % dat.get("policy", {}).get("eol-covers", "")),
+)
+CAND_FIELDS = (
+    ("kind", lambda v, line: v in KINDS, "cands/kind"),
+    ("ga", lambda v, line: day(v) is not None, "cands/date"),
+    ("eol", lambda v, line: day(v) is not None, "cands/date"),
+    ("kernel", lambda v, line: v == line, "cands/kernel"),
+)
 
 
 def check_schema(dat, out):
     """校验台账骨架，返回选定的基底名。"""
-    dl = day(dat.get("deadline", ""))
-    if dl is None:
-        bad(out, "schema/deadline", dat.get("deadline", ""))
-    sel = dat.get("selected", "")
-    if not SP.match(sel):
-        bad(out, "schema/selected", sel)
-    if dat.get("arch") != ARCH:
-        bad(out, "schema/arch", dat.get("arch", ""))
-    if dat.get("kernel_line") != KERNEL:
-        bad(out, "schema/kernel", dat.get("kernel_line", ""))
-    _schema_policy(dat.get("policy", {}), dl, out)
-    return sel
+    for ok, code, msg in filter(lambda r: not r[0](dat), SCHEMA_RULES):
+        bad(out, code, msg(dat))
+    return dat.get("selected", "")
+
+
+_FRESH = lambda name, seen: SP.match(name) and name not in seen
 
 
 def _cand_ok(rec, seen):
     name = rec.get("name", "")
-    if not SP.match(name) or name in seen:
+    if not _FRESH(name, seen):
         return None
     seen.add(name)
     return name
 
 
-def _cand_dates(name, rec, out):
-    for key in ("ga", "eol"):
-        if day(rec.get(key, "")) is None:
-            bad(out, "cands/date", "%s %s=%s"
-                % (name, key, rec.get(key, "")))
-
-
 def _cand_row(rec, name, line, out):
-    if rec.get("kind") not in KINDS:
-        bad(out, "cands/kind", "%s kind=%s"
-            % (name, rec.get("kind", "")))
-    _cand_dates(name, rec, out)
-    if rec.get("kernel") != line:
-        bad(out, "cands/kernel", "%s kernel=%s"
-            % (name, rec.get("kernel", "")))
+    rows = filter(lambda f: not f[1](rec.get(f[0], ""), line), CAND_FIELDS)
+    for key, ok, code in rows:
+        bad(out, code, "%s %s=%s" % (name, key, rec.get(key, "")))
 
 
 def check_cands(dat, out):
@@ -129,19 +123,20 @@ def pick_ok(rec, dl):
 
 def pick_newest(cands, dl):
     """合格候选里 GA 最晚的名字；一个合格候选都没有时为空串。"""
-    good = [n for n, r in cands.items() if pick_ok(r, dl)]
-    if not good:
-        return ""
-    return max(good, key=lambda n: pick_day(cands[n].get("ga", "")))
+    good = filter(lambda item: pick_ok(item[1], dl), cands.items())
+    return max(good, key=lambda item: pick_day(item[1].get("ga", "")),
+               default=("", None))[0]
 
 
 def pick_own(sel, rec, dl, raw, out):
     """选定项自身的判据：大 SP、EOL 覆盖收口日；raw 只用于回显原文。"""
-    if rec.get("kind") != "large":
-        bad(out, "base/small-sp", "%s 是小 SP" % sel)
-    if pick_day(rec.get("eol", "")) <= dl:
-        bad(out, "base/eol", "%s EOL %s 不覆盖 %s"
-            % (sel, rec.get("eol", ""), raw))
+    _chk(rec.get("kind") != "large", out, "base/small-sp",
+         "%s 是小 SP" % sel)
+    _chk(pick_day(rec.get("eol", "")) <= dl, out, "base/eol",
+         "%s EOL %s 不覆盖 %s" % (sel, rec.get("eol", ""), raw))
+
+
+_OLDER = lambda newest, sel: bool(newest) and newest != sel
 
 
 def check_pick(sel, cands, deadline, out):
@@ -153,9 +148,8 @@ def check_pick(sel, cands, deadline, out):
     dl = pick_day(deadline)
     pick_own(sel, rec, dl, deadline, out)
     newest = pick_newest(cands, dl)
-    if newest and sel != newest:
-        bad(out, "base/not-newest", "%s 不是合格候选里 GA 最晚的 %s"
-            % (sel, newest))
+    _chk(_OLDER(newest, sel), out, "base/not-newest",
+         "%s 不是合格候选里 GA 最晚的 %s" % (sel, newest))
 
 
 def read_lines(path, out):
@@ -167,33 +161,34 @@ def read_lines(path, out):
         return None
 
 
+_LIVE_LINE = lambda ln: ln.lstrip()[:1] not in ("#", "")
+
+
 def live(lines):
     """去掉空行与整行注释。"""
-    return [ln for ln in lines
-            if ln.strip() and not ln.lstrip().startswith("#")]
+    return list(filter(_LIVE_LINE, lines))
 
 
 def repo_secs(txt):
     """仓库段名，按出现顺序。"""
-    return [ln.strip()[1:-1] for ln in txt if ln.startswith("[")]
+    return list(map(lambda ln: ln.strip()[1:-1],
+                    filter(lambda ln: ln.startswith("["), txt)))
 
 
 def repo_urls(txt):
     """每行 baseurl 的右值，一行可能含多个地址。"""
-    return [ln.split("=", 1)[1] for ln in txt if ln.startswith("baseurl=")]
+    return list(map(lambda ln: ln.split("=", 1)[1],
+                    filter(lambda ln: ln.startswith("baseurl="), txt)))
 
 
 def _url_checks(base, url, out):
-    if "/%s/" % base not in url:
-        bad(out, "repo/baseurl", url)
-    if not any(host in url for host in HOSTS):
-        bad(out, "repo/host", url)
+    _chk("/%s/" % base not in url, out, "repo/baseurl", url)
+    _chk(not any(map(url.__contains__, HOSTS)), out, "repo/host", url)
 
 
 def _host_checks(row, out):
-    for host in HOSTS:
-        if host not in row:
-            bad(out, "repo/host", "%s 缺 %s" % (row.split()[0], host))
+    for host in filter(lambda h: h not in row, HOSTS):
+        bad(out, "repo/host", "%s 缺 %s" % (row.split()[0], host))
 
 
 def repo_row(base, row, out):
@@ -203,112 +198,131 @@ def repo_row(base, row, out):
     _host_checks(row, out)
 
 
+REPO_SECS = ["airymaxos-" + s for s in SECS]
+
+
+def _repo_head(txt, out):
+    secs = repo_secs(txt)
+    if secs != REPO_SECS:
+        bad(out, "repo/section", ",".join(secs))
+    urls = repo_urls(txt)
+    if len(urls) != len(SECS):
+        bad(out, "repo/count", "%d != %d" % (len(urls), len(SECS)))
+    return urls
+
+
 def check_repo(path, base, out):
     lines = read_lines(path, out)
     if lines is None:
         return
     txt = live(lines)
-    secs = repo_secs(txt)
-    if secs != ["airymaxos-" + s for s in SECS]:
-        bad(out, "repo/section", ",".join(secs))
-    urls = repo_urls(txt)
-    if len(urls) != len(SECS):
-        bad(out, "repo/count", "%d != %d" % (len(urls), len(SECS)))
-    for row in urls:
+    for row in _repo_head(txt, out):
         repo_row(base, row, out)
-    if any("$releasever" in ln for ln in txt):
-        bad(out, "repo/releasever", "baseurl 不得使用 $releasever")
+    _chk("$releasever" in "\n".join(txt), out, "repo/releasever",
+         "baseurl 不得使用 $releasever")
 
 
 def _mirror_rows(roots, base, out):
-    for root in roots:
-        if not root.endswith("/" + base):
-            bad(out, "mirrors/root", root)
+    for root in filter(lambda r: not r.endswith("/" + base), roots):
+        bad(out, "mirrors/root", root)
+
+
+_FIRST_ROOT = lambda roots: roots[0] if roots else ""
 
 
 def check_mirrors(path, base, out):
     lines = read_lines(path, out)
     if lines is None:
         return
-    roots = [ln.strip() for ln in live(lines)]
+    roots = list(map(str.strip, live(lines)))
     _mirror_rows(roots, base, out)
-    if roots and roots[0] != FIRST + base:
-        bad(out, "mirrors/first", roots[0])
+    _chk(roots[:1] not in ([], [FIRST + base]), out, "mirrors/first",
+         _FIRST_ROOT(roots))
+
+
+_HAS_BASEURL = lambda ln: "baseurl:" in ln
 
 
 def check_seeds(path, base, out):
     lines = read_lines(path, out)
     if lines is None:
         return
-    urls = [ln.split("baseurl:", 1)[1].strip() for ln in live(lines)
-            if "baseurl:" in ln]
-    if len(urls) != len(SECS):
-        bad(out, "seeds/count", "%d != %d" % (len(urls), len(SECS)))
-    for url in urls:
-        if "/%s/" % base not in url:
-            bad(out, "seeds/baseurl", url)
+    urls = [ln.split("baseurl:", 1)[1].strip()
+            for ln in filter(_HAS_BASEURL, live(lines))]
+    _chk(len(urls) != len(SECS), out, "seeds/count",
+         "%d != %d" % (len(urls), len(SECS)))
+    for url in filter(lambda u: "/%s/" % base not in u, urls):
+        bad(out, "seeds/baseurl", url)
+
+
+def _base_text(got):
+    """把抽到的基底名列表拼成回显文本；空表回显 missing。"""
+    return ",".join(got) or "missing"
 
 
 def token_problems(lines, base, out):
     """%changelog 之前的每个底座版本标记都必须指向选定基底。"""
-    for ln in lines:
-        if ln.startswith("%changelog"):
-            return
-        for hit in TOKEN.finditer(ln):
-            want = "openEuler-%s-LTS-SP%s" % (hit.group(1), hit.group(2))
-            if want != base:
-                bad(out, "spec/token", hit.group(0))
+    text = ("\n" + "\n".join(lines)).split("\n%changelog", 1)[0]
+    hits = filter(lambda hit: "openEuler-%s-LTS-SP%s" % hit.group(1, 2)
+                  != base, TOKEN.finditer(text))
+    for hit in hits:
+        bad(out, "spec/token", hit.group(0))
+
+
+_OE_BASE = lambda ln: ln.startswith("%global oe_base ")
 
 
 def check_spec(path, base, out):
     lines = read_lines(path, out)
     if lines is None:
         return
-    got = [ln.split()[2] for ln in lines if ln.startswith("%global oe_base ")]
-    if got != [base]:
-        bad(out, "spec/base", ",".join(got) or "missing")
+    got = [ln.split()[2] for ln in filter(_OE_BASE, lines)]
+    _chk(got != [base], out, "spec/base", _base_text(got))
     token_problems(lines, base, out)
+
+
+_BASE_LINE = lambda ln: ln.startswith("base:")
 
 
 def check_ukui(path, base, out):
     lines = read_lines(path, out)
     if lines is None:
         return
-    got = [ln.split(":", 1)[1].strip() for ln in live(lines)
-           if ln.startswith("base:")]
-    if got != [base]:
-        bad(out, "ukui/base", ",".join(got) or "missing")
+    got = [ln.split(":", 1)[1].strip()
+           for ln in filter(_BASE_LINE, live(lines))]
+    _chk(got != [base], out, "ukui/base", _base_text(got))
+
+
+_KS_BAD = lambda ln, base: (
+    "repo.openeuler.org/openEuler-" in ln and "/%s/" % base not in ln)
 
 
 def _ks_row(ln, base, out):
-    if "repo.openeuler.org/openEuler-" in ln and \
-            "/%s/" % base not in ln:
-        bad(out, "ks/base", ln.strip())
+    _chk(_KS_BAD(ln, base), out, "ks/base", ln.strip())
+
+
+def _line_scan(paths, out, fn):
+    """逐个文件读取有效行并交给回调；读不到的文件已记失败，跳过。"""
+    for path in paths:
+        for ln in live(read_lines(path, out) or []):
+            fn(path, ln)
 
 
 def check_ks(paths, base, out):
-    for path in paths:
-        lines = read_lines(path, out)
-        if lines is None:
-            continue
-        for ln in live(lines):
-            _ks_row(ln, base, out)
+    _line_scan(paths, out,
+               lambda path, ln: _ks_row(ln, base, out))
 
 
 def _token_row(name, ln, base, out):
-    for hit in TOKEN.finditer(ln):
-        if "openEuler-%s-LTS-SP%s" % (hit.group(1),
-                                      hit.group(2)) != base:
-            bad(out, "token/drift", "%s: %s" % (name, hit.group(0)))
+    hits = filter(lambda hit: "openEuler-%s-LTS-SP%s" % hit.group(1, 2)
+                  != base, TOKEN.finditer(ln))
+    for hit in hits:
+        bad(out, "token/drift", "%s: %s" % (name, hit.group(0)))
 
 
 def check_tokens(paths, base, out):
-    for path in paths:
-        lines = read_lines(path, out)
-        if lines is None:
-            continue
-        for ln in live(lines):
-            _token_row(Path(path).name, ln, base, out)
+    _line_scan(paths, out,
+               lambda path, ln: _token_row(Path(path).name, ln, base, out))
 
 
 def notes(root):
@@ -345,8 +359,7 @@ def main():
     check_ks([root / "distro/kickstart/airymaxos-workstation.ks",
               root / "distro/kickstart/airymaxos-minimal.ks"], base, out)
     check_tokens(notes(root), base, out)
-    for line in out:
-        sys.stderr.write("%s\n" % line)
+    sys.stderr.write("".join(map(lambda line: "%s\n" % line, out)))
     if out:
         sys.stderr.write("base-eol: %d 项失败\n" % len(out))
         return 1

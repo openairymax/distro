@@ -138,9 +138,7 @@ plan() {
 # --plan 的对外契约是三个字段（验收脚本与单测按列比对）；模式数只在内部
 # 分类时使用，不进入对外接口。
 plan3() {
-    plan | while read -r out cur want _; do
-        printf '%s %s %s\n' "$out" "$cur" "$want"
-    done
+    plan | awk '{ print $1, $2, $3 }'
 }
 
 log() {
@@ -175,8 +173,7 @@ flat() {
 # 单次入口每次失败都要留痕，而守护窗口会反复纠正同一输出，逐次记录只会
 # 把 journal 刷满，所以记录点必须上移到调用方。
 switch() {
-    serr=$(xrandr --output "$1" --mode "$2" 2>&1) && return 0
-    return 1
+    serr=$(xrandr --output "$1" --mode "$2" 2>&1)
 }
 
 # 偏差集合压成无前导空格的单行，供守护的 drift 行与汇总行共用。
@@ -194,26 +191,32 @@ scan() {
     while IFS=' ' read -r out cur want nm; do
         [ -n "$out" ] || continue
         rows=$((rows + 1))
-        if [ "$cur" != "$want" ]; then
-            bad="${bad} ${out}:${cur}->${want}"
-        elif [ "${nm:-0}" -le 1 ]; then
-            deg="${deg} ${out}:${want}"
-        fi
+        case "$cur|${nm:-0}" in
+        "$want|0" | "$want|1") deg="${deg} ${out}:${want}" ;;
+        "$want|"*) ;;
+        *) bad="${bad} ${out}:${cur}->${want}" ;;
+        esac
     done <<EOF
 ${plan_out}
 EOF
 }
 
+# 逐个纠正偏差集合：apply 全量尝试后按结果定 rc，settle 也只留痕不短路，
+# 失败记账集中在这里，调用方只关心是否还有偏差。
+fix_bad() {
+    rc=0
+    for row in ${bad}; do
+        switch "${row%%:*}" "${row#*->}" || {
+            rc=1
+            log "switch ${row%%:*}: $(printf '%s' "${serr}" | tr '\n' ' ')"
+        }
+    done
+}
+
 apply() {
     read_topo
     scan
-    rc=0
-    set -- ${bad}
-    for row in "$@"; do
-        switch "${row%%:*}" "${row#*->}" && continue
-        rc=1
-        log "switch ${row%%:*}: $(printf '%s' "${serr}" | tr '\n' ' ')"
-    done
+    fix_bad
     log "apply${bad:- all outputs on policy} rc=${rc}"
     [ "$rc" -eq 0 ] || printf 'display_mode: 切换失败:%s\n' "$(flat)" >&2
     return "$rc"
@@ -246,13 +249,11 @@ report() {
     [ "$rows" -gt 0 ] || die "无 connected 输出"
     while IFS=' ' read -r out cur want nm; do
         [ -n "$out" ] || continue
-        if [ "$cur" != "$want" ]; then
-            state=drift
-        elif [ "${nm:-0}" -le 1 ]; then
-            state=single-mode
-        else
-            state=policy
-        fi
+        state=drift
+        case "$cur|${nm:-0}" in
+        "$want|0" | "$want|1") state=single-mode ;;
+        "$want|"*) state=policy ;;
+        esac
         printf '%s %s %s %s\n' "$out" "$cur" "$want" "$state"
     done <<EOF
 ${plan_out}
@@ -265,21 +266,19 @@ settle() {
     while :; do
         read_topo
         scan
-        if [ "$rows" -gt 0 ] && [ -z "$bad" ]; then
+        case "$rows:$bad" in
+        [1-9]*:)
             [ "$waited" -gt 0 ] && log "settled after ${waited}s"
             return 0
-        fi
+            ;;
+        esac
         if [ "$waited" -ge "$budget" ]; then
             log "unsettled after ${budget}s:${bad:- no connected output}"
             printf 'display_mode: 收敛失败:%s topo=%s\n' \
                 "${bad:- 无 connected 输出}" "$(flat)" >&2
             return 1
         fi
-        set -- ${bad}
-        for row in "$@"; do
-            switch "${row%%:*}" "${row#*->}" && continue
-            log "switch ${row%%:*}: $(printf '%s' "${serr}" | tr '\n' ' ')"
-        done
+        fix_bad
         sleep 1
         waited=$((waited + 1))
     done

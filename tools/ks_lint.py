@@ -35,15 +35,19 @@ import re
 import shlex
 import sys
 from dataclasses import dataclass, field
+from itertools import chain
+from operator import attrgetter, itemgetter
 from pathlib import Path
 
 from ks_embed import EmbedError, audit, expand
-from lint_common import Issue, dump, report
+from lint_common import Issue, dump, emit_all, emit_if, report
 
 SOURCES = frozenset({"cdrom", "harddrive", "nfs", "url", "hmc", "liveimg",
                      "ostreesetup"})
 STORAGE = frozenset({"part", "partition", "logvol", "volgroup", "raid",
                      "btrfs"})
+LAYOUT = STORAGE | {"clearpart", "autopart"}
+URL_OPTS = {"url": "--url", "repo": "--baseurl"}
 SINGLETON = frozenset({"lang", "keyboard", "timezone", "bootloader",
                        "rootpw", "clearpart", "autopart"})
 STOP = frozenset({"reboot", "poweroff", "halt", "shutdown"})
@@ -112,16 +116,18 @@ class Sect:
     body: list[tuple[int, str]] = field(default_factory=list)
 
 
-def uncomment(raw: str) -> str:
-    out: list[str] = []
+def comment_pos(raw: str) -> int:
+    """首个不在双引号内的 # 位置；没有则返回行尾。"""
     quote = False
-    for char in raw:
-        if char == '"':
-            quote = not quote
-        elif char == "#" and not quote:
-            break
-        out.append(char)
-    return "".join(out).strip()
+    for pos, char in enumerate(raw):
+        quote ^= char == '"'
+        if all((char == "#", not quote)):
+            return pos
+    return len(raw)
+
+
+def uncomment(raw: str) -> str:
+    return raw[:comment_pos(raw)].strip()
 
 
 def split_cmd(line: str, num: int) -> Cmd:
@@ -135,8 +141,8 @@ def open_sect(line: str, num: int, cur: Sect | None,
     tag = word[1:]
     if cur is not None:
         issues.append(Issue("K001", num, f"%{tag} inside %{cur.name}"))
-    if tag not in SECTIONS:
-        issues.append(Issue("K001", num, f"unknown section %{tag}"))
+    emit_if(issues, tag not in SECTIONS, "K001", num,
+            f"unknown section %{tag}")
     return Sect(tag, num, opts.strip())
 
 
@@ -148,51 +154,72 @@ def close_sect(num: int, cur: Sect | None, sects: list[Sect],
     sects.append(cur)
 
 
-def parse(lines: list[str]) -> tuple[list[Cmd], list[Sect],
-                                    list[Issue]]:
-    cmds: list[Cmd] = []
-    sects: list[Sect] = []
-    issues: list[Issue] = []
-    cur: Sect | None = None
-    for num, raw in enumerate(lines, 1):
-        line = uncomment(raw)
-        if not line:
-            continue
-        if line.startswith("%"):
-            if line == "%end":
-                close_sect(num, cur, sects, issues)
-                cur = None
-            elif line.split(None, 1)[0] == "%include":
-                # %include 是无主体的单行指令，不是区块；按命令建模，存储
-                # 布局才能由它间接提供（见 check_storage）。
-                if cur is not None:
-                    issues.append(Issue("K001", num,
-                                        f"%include inside %{cur.name}"))
-                else:
-                    cmds.append(Cmd(num, "include",
-                                    line.partition(" ")[2].strip()))
-            else:
-                cur = open_sect(line, num, cur, issues)
-        elif cur is not None:
-            cur.body.append((num, line))
-        else:
-            cmds.append(split_cmd(line, num))
+def include_line(line: str, num: int, cur: Sect | None,
+                 cmds: list[Cmd], issues: list[Issue]) -> None:
+    """%include 是无主体的单行指令，按命令建模供存储布局判据使用。"""
+    if cur is not None:
+        issues.append(Issue("K001", num, f"%include inside %{cur.name}"))
+        return
+    cmds.append(Cmd(num, "include", line.partition(" ")[2].strip()))
+
+
+def place_line(line: str, num: int, cur: Sect | None,
+               cmds: list[Cmd]) -> None:
+    if cur is not None:
+        cur.body.append((num, line))
+        return
+    cmds.append(split_cmd(line, num))
+
+
+def directive(line: str, num: int, cur: Sect | None, cmds: list[Cmd],
+              sects: list[Sect], issues: list[Issue]) -> Sect | None:
+    """处理 % 开头的指令行；%end 与 %include 不开启新区块。"""
+    if line == "%end":
+        close_sect(num, cur, sects, issues)
+        return None
+    if line.split(None, 1)[0] == "%include":
+        include_line(line, num, cur, cmds, issues)
+        return cur
+    return open_sect(line, num, cur, issues)
+
+
+def finish_sect(cur: Sect | None, cmds: list[Cmd], sects: list[Sect],
+                issues: list[Issue]) -> tuple[list[Cmd], list[Sect],
+                                               list[Issue]]:
     if cur is not None:
         issues.append(Issue("K001", cur.num, f"%{cur.name} not closed"))
         sects.append(cur)
     return cmds, sects, issues
 
 
+def parse(lines: list[str]) -> tuple[list[Cmd], list[Sect],
+                                    list[Issue]]:
+    cmds: list[Cmd] = []
+    sects: list[Sect] = []
+    issues: list[Issue] = []
+    cur: Sect | None = None
+    rows = filter(itemgetter(1), enumerate(map(uncomment, lines), 1))
+    for num, line in rows:
+        if line.startswith("%"):
+            cur = directive(line, num, cur, cmds, sects, issues)
+        else:
+            place_line(line, num, cur, cmds)
+    return finish_sect(cur, cmds, sects, issues)
+
+
+def opt_hit(tok: str, opt: str) -> bool:
+    """单个词是否命中选项名（精确匹配或带 = 值）。"""
+    return any((tok == opt, tok.startswith(opt + "=")))
+
+
 def has_opt(args: str, opt: str) -> bool:
-    return any(tok == opt or tok.startswith(opt + "=")
-               for tok in args.split())
+    return any(map(lambda tok: opt_hit(tok, opt), args.split()))
 
 
 def opt_val(args: str, opt: str) -> str:
-    for tok in args.split():
-        if tok.startswith(opt + "="):
-            return tok[len(opt) + 1:]
-    return ""
+    hit = next(filter(lambda tok: tok.startswith(opt + "="),
+                      args.split()), "")
+    return hit[len(opt) + 1:]
 
 
 # --gecos 的内容含空格时要带引号，而 args.split() 会把带引号的值拆成两段，
@@ -204,14 +231,12 @@ def gecos_val(args: str) -> str:
     m = GECOS.search(args)
     if m is None:
         return ""
-    return next(part for part in m.groups() if part is not None)
+    return next(filter(lambda part: part is not None, m.groups()))
 
 
 def check_src(cmds: list[Cmd], issues: list[Issue]) -> None:
-    srcs = [cmd for cmd in cmds if cmd.name in SOURCES]
-    if not srcs:
-        issues.append(Issue("K003", 1, "no install source"))
-        return
+    srcs = list(filter(lambda cmd: cmd.name in SOURCES, cmds))
+    emit_if(issues, not srcs, "K003", 1, "no install source")
     for cmd in srcs[1:]:
         issues.append(Issue("K002", cmd.num,
                             f"extra install source: {cmd.name}"))
@@ -219,17 +244,26 @@ def check_src(cmds: list[Cmd], issues: list[Issue]) -> None:
 
 def check_required(cmds: list[Cmd], sects: list[Sect],
                    issues: list[Issue]) -> None:
-    names = {cmd.name for cmd in cmds}
+    names = set(map(attrgetter("name"), cmds))
     for name in REQUIRED:
-        if name not in names:
-            issues.append(Issue("K003", 1, f"missing command: {name}"))
-    if not any(sect.name == "packages" for sect in sects):
-        issues.append(Issue("K003", 1, "missing %packages"))
+        emit_if(issues, name not in names, "K003", 1,
+                f"missing command: {name}")
+    emit_if(issues, not any(map(lambda sect: sect.name == "packages", sects)),
+            "K003", 1, "missing %packages")
+
+
+def is_pre(sect: Sect) -> bool:
+    return sect.name == "pre"
 
 
 def pre_text(sects: list[Sect]) -> str:
-    return "\n".join(line for sect in sects if sect.name == "pre"
-                     for _, line in sect.body)
+    bodies = map(attrgetter("body"), filter(is_pre, sects))
+    return "\n".join(map(itemgetter(1), chain.from_iterable(bodies)))
+
+
+def inc_hit(cmd: Cmd, text: str) -> bool:
+    """命令是否为指向 %pre 实际生成路径的 %include。"""
+    return all((cmd.name == "include", cmd.args, cmd.args in text))
 
 
 def dynamic_storage(cmds: list[Cmd], sects: list[Sect]) -> list[Cmd]:
@@ -241,30 +275,34 @@ def dynamic_storage(cmds: list[Cmd], sects: list[Sect]) -> list[Cmd]:
     谁都没写的文件不是布局，安装器解析到它只会终止。
     """
     text = pre_text(sects)
-    return [cmd for cmd in cmds
-            if cmd.name == "include" and cmd.args and cmd.args in text]
+    return list(filter(lambda cmd: inc_hit(cmd, text), cmds))
 
 
 def storage_sets(cmds: list[Cmd], sects: list[Sect]
                  ) -> tuple[list[Cmd], list[Cmd], list[Cmd], list[Cmd]]:
     """取顶层布局指令与 %pre 动态布局，按来源分组。"""
-    auto = [cmd for cmd in cmds if cmd.name == "autopart"]
-    part = [cmd for cmd in cmds if cmd.name in STORAGE]
-    fixed = [cmd for cmd in cmds if cmd.name in STORAGE or
-             cmd.name in ("clearpart", "autopart")]
+    auto = list(filter(lambda cmd: cmd.name == "autopart", cmds))
+    part = list(filter(lambda cmd: cmd.name in STORAGE, cmds))
+    fixed = list(filter(lambda cmd: cmd.name in LAYOUT, cmds))
     return auto, part, fixed, dynamic_storage(cmds, sects)
 
 
 def layout_conflict(auto: list[Cmd], part: list[Cmd],
                     fixed: list[Cmd], dyn: list[Cmd]) -> Issue | None:
     """两份布局来源同存时给出冲突判据；只有一个来源返回 None。"""
-    if dyn and fixed:
+    if all((dyn, fixed)):
         return Issue("K004", fixed[0].num,
                      f"{fixed[0].name} conflicts with {dyn[0].args}")
-    if auto and part:
+    if all((auto, part)):
         return Issue("K004", part[0].num,
                      f"autopart conflicts with {part[0].name}")
     return None
+
+
+def emit_hit(issues: list[Issue], hit: Issue | None) -> None:
+    """命中布局冲突判据时追加问题。"""
+    if hit is not None:
+        issues.append(hit)
 
 
 def check_storage(cmds: list[Cmd], sects: list[Sect],
@@ -276,11 +314,9 @@ def check_storage(cmds: list[Cmd], sects: list[Sect],
     复发。冲突必须在解析前判负，而不是靠 anaconda 的指令顺序碰运气。
     """
     auto, part, fixed, dyn = storage_sets(cmds, sects)
-    hit = layout_conflict(auto, part, fixed, dyn)
-    if hit is not None:
-        issues.append(hit)
-    if not auto and not fixed and not dyn:
-        issues.append(Issue("K004", 1, "no storage layout"))
+    emit_hit(issues, layout_conflict(auto, part, fixed, dyn))
+    emit_if(issues, not any((auto, fixed, dyn)), "K004", 1,
+            "no storage layout")
 
 
 def check_biosboot(sects: list[Sect], issues: list[Issue]) -> None:
@@ -296,9 +332,8 @@ def check_biosboot(sects: list[Sect], issues: list[Issue]) -> None:
     判据落在 %pre 正文：布局由脚本生成，顶层没有 part 行可查。
     """
     text = pre_text(sects)
-    if "part /boot/efi" in text and "biosboot" not in text:
-        issues.append(Issue("K018", 1,
-                            "layout lacks biosboot for BIOS+GPT boot"))
+    emit_if(issues, all(("part /boot/efi" in text, "biosboot" not in text)),
+            "K018", 1, "layout lacks biosboot for BIOS+GPT boot")
 
 
 def check_datapart(sects: list[Sect], issues: list[Issue]) -> None:
@@ -312,14 +347,13 @@ def check_datapart(sects: list[Sect], issues: list[Issue]) -> None:
     与 K018 同源，判据落在 %pre 正文：布局由脚本生成，顶层没有 part 行。
     """
     text = pre_text(sects)
-    if "part /boot/efi" in text and "part /data " not in text:
-        issues.append(Issue("K020", 1,
-                            "layout lacks a separate /data partition"))
+    emit_if(issues, all(("part /boot/efi" in text, "part /data " not in text)),
+            "K020", 1, "layout lacks a separate /data partition")
 
 
 def last_arg(args: str) -> str:
-    return next((tok for tok in reversed(args.split())
-                 if not tok.startswith("--")), "")
+    return next(filter(lambda tok: not tok.startswith("--"),
+                       reversed(args.split())), "")
 
 
 def check_rootpw(cmd: Cmd, issues: list[Issue]) -> None:
@@ -327,9 +361,9 @@ def check_rootpw(cmd: Cmd, issues: list[Issue]) -> None:
         issues.append(Issue("K005", cmd.num, "rootpw locked: no login"))
         return
     val = last_arg(cmd.args)
-    if not has_opt(cmd.args, "--iscrypted") or not val.startswith(SHA512):
-        issues.append(Issue("K005", cmd.num,
-                            "rootpw must use --iscrypted $6$ hash"))
+    emit_if(issues, not all((has_opt(cmd.args, "--iscrypted"),
+                             val.startswith(SHA512))),
+            "K005", cmd.num, "rootpw must use --iscrypted $6$ hash")
 
 
 def check_user(cmd: Cmd, issues: list[Issue]) -> None:
@@ -337,36 +371,34 @@ def check_user(cmd: Cmd, issues: list[Issue]) -> None:
         issues.append(Issue("K006", cmd.num, "user locked: no login"))
         return
     val = opt_val(cmd.args, "--password")
-    if not has_opt(cmd.args, "--iscrypted") or not val.startswith(SHA512):
-        issues.append(Issue("K006", cmd.num,
-                            "user must use --iscrypted --password=$6$"))
-    if not gecos_val(cmd.args):
-        issues.append(Issue("K021", cmd.num,
-                            "user must set a non-empty --gecos"))
+    emit_if(issues, not all((has_opt(cmd.args, "--iscrypted"),
+                             val.startswith(SHA512))),
+            "K006", cmd.num, "user must use --iscrypted --password=$6$")
+    emit_if(issues, not gecos_val(cmd.args), "K021", cmd.num,
+            "user must set a non-empty --gecos")
+
+
+ROOT_CHECKS = {"rootpw": check_rootpw, "user": check_user}
 
 
 def check_roots(cmds: list[Cmd], issues: list[Issue]) -> None:
-    for cmd in cmds:
-        if cmd.name == "rootpw":
-            check_rootpw(cmd, issues)
-        elif cmd.name == "user":
-            check_user(cmd, issues)
+    for cmd in filter(lambda cmd: cmd.name in ROOT_CHECKS, cmds):
+        ROOT_CHECKS[cmd.name](cmd, issues)
 
 
 def _url_opt(cmd: Cmd, issues: list[Issue]) -> None:
-    if cmd.name == "repo" and not has_opt(cmd.args, "--name"):
-        issues.append(Issue("K007", cmd.num, "repo without --name"))
+    emit_if(issues, all((cmd.name == "repo", not has_opt(cmd.args, "--name"))),
+            "K007", cmd.num, "repo without --name")
 
 
 def _url_val(cmd: Cmd, issues: list[Issue]) -> None:
-    opt = {"url": "--url", "repo": "--baseurl"}.get(cmd.name)
+    opt = URL_OPTS.get(cmd.name)
     if opt is None:
         return
     val = opt_val(cmd.args, opt)
-    if not val:
-        issues.append(Issue("K007", cmd.num, f"{cmd.name} without {opt}"))
-    elif not val.startswith(SCHEME):
-        issues.append(Issue("K007", cmd.num, f"insecure {cmd.name}: {val}"))
+    emit_if(issues, not val, "K007", cmd.num, f"{cmd.name} without {opt}")
+    emit_if(issues, all((val, not val.startswith(SCHEME))),
+            "K007", cmd.num, f"insecure {cmd.name}: {val}")
 
 
 def check_urls(cmds: list[Cmd], issues: list[Issue]) -> None:
@@ -376,31 +408,27 @@ def check_urls(cmds: list[Cmd], issues: list[Issue]) -> None:
 
 
 def pkg_names(body: list[tuple[int, str]]) -> set[str]:
-    return {line.split(".", 1)[0] for _, line in body
-            if not line.startswith(("-", "@"))}
+    rows = filter(lambda pair: not pair[1].startswith(("-", "@")), body)
+    return set(map(lambda pair: pair[1].split(".", 1)[0], rows))
 
 
 def _pkg_sects(sects: list[Sect]) -> list[Sect]:
-    return [sect for sect in sects if sect.name == "packages"]
+    return list(filter(lambda sect: sect.name == "packages", sects))
 
 
 def stock_kernel(name: str) -> bool:
-    return name == KERNEL_STOCK or name.startswith(KERNEL_STOCK + "-")
+    return any((name == KERNEL_STOCK, name.startswith(KERNEL_STOCK + "-")))
 
 
 def _kernel_rows(body: list[tuple[int, str]], issues: list[Issue]) -> None:
-    for num, line in body:
-        if line.startswith("-"):
-            continue
-        if stock_kernel(line.split(".", 1)[0]):
-            issues.append(Issue("K014", num,
-                                f"upstream kernel package: {line}"))
+    for num, line in filter(lambda pair: not pair[1].startswith("-"), body):
+        emit_if(issues, stock_kernel(line.split(".", 1)[0]), "K014", num,
+                f"upstream kernel package: {line}")
 
 
 def _kernel_need(sect: Sect, issues: list[Issue]) -> None:
-    if KERNEL_PKG not in pkg_names(sect.body):
-        issues.append(Issue("K014", sect.num,
-                            f"%packages must include {KERNEL_PKG}"))
+    emit_if(issues, KERNEL_PKG not in pkg_names(sect.body), "K014", sect.num,
+            f"%packages must include {KERNEL_PKG}")
 
 
 def check_kernel(sects: list[Sect], issues: list[Issue]) -> None:
@@ -411,11 +439,10 @@ def check_kernel(sects: list[Sect], issues: list[Issue]) -> None:
 
 def _excl_rows(body: list[tuple[int, str]], num: int,
                issues: list[Issue]) -> None:
-    lines = {line for _, line in body}
+    lines = set(map(itemgetter(1), body))
     for want in UPSTREAM_EXCLUDES:
-        if want not in lines:
-            issues.append(Issue("K017", num,
-                                f"%packages must list {want}"))
+        emit_if(issues, want not in lines, "K017", num,
+                f"%packages must list {want}")
 
 
 def check_excludes(sects: list[Sect], issues: list[Issue]) -> None:
@@ -424,12 +451,13 @@ def check_excludes(sects: list[Sect], issues: list[Issue]) -> None:
 
 
 def pkg_set(sects: list[Sect]) -> set[str]:
-    return {line for sect in _pkg_sects(sects) for _, line in sect.body}
+    bodies = map(attrgetter("body"), _pkg_sects(sects))
+    return set(map(itemgetter(1), chain.from_iterable(bodies)))
 
 
 def repo_map(cmds: list[Cmd]) -> dict[str, Cmd]:
-    return {opt_val(cmd.args, "--name"): cmd
-            for cmd in cmds if cmd.name == "repo"}
+    repos = filter(lambda cmd: cmd.name == "repo", cmds)
+    return dict(map(lambda cmd: (opt_val(cmd.args, "--name"), cmd), repos))
 
 
 def check_repo(name: str, cmd: Cmd | None, issues: list[Issue]) -> None:
@@ -437,138 +465,154 @@ def check_repo(name: str, cmd: Cmd | None, issues: list[Issue]) -> None:
         issues.append(Issue("K013", 1, f"desktop repo missing: {name}"))
         return
     url = opt_val(cmd.args, "--baseurl")
-    if url and "$basearch" not in url:
-        issues.append(Issue("K013", cmd.num,
-                            f"repo {name} url needs $basearch"))
+    emit_if(issues, all((url, "$basearch" not in url)), "K013", cmd.num,
+            f"repo {name} url needs $basearch")
 
 
 def check_repos(cmds: list[Cmd], sects: list[Sect],
                 issues: list[Issue]) -> None:
-    if is_offline(cmds) or DESKTOP_ENV not in pkg_set(sects):
+    if any((is_offline(cmds), DESKTOP_ENV not in pkg_set(sects))):
         return
     repos = repo_map(cmds)
     for name in DESKTOP_REPOS:
         check_repo(name, repos.get(name), issues)
-    for cmd in cmds:
-        if cmd.name == "url" and "$basearch" not in opt_val(cmd.args, "--url"):
-            issues.append(Issue("K013", cmd.num,
-                                "install url needs $basearch"))
+    for cmd in filter(lambda cmd: cmd.name == "url", cmds):
+        emit_if(issues, "$basearch" not in opt_val(cmd.args, "--url"),
+                "K013", cmd.num, "install url needs $basearch")
 
 
 def src_cmd(cmds: list[Cmd]) -> Cmd | None:
-    return next((cmd for cmd in cmds if cmd.name in SOURCES), None)
+    return next(filter(lambda cmd: cmd.name in SOURCES, cmds), None)
 
 
 def is_offline(cmds: list[Cmd]) -> bool:
     cmd = src_cmd(cmds)
-    return (cmd is not None and cmd.name == "url"
-            and opt_val(cmd.args, "--url").startswith("file://"))
+    if cmd is None:
+        return False
+    return all((cmd.name == "url",
+                opt_val(cmd.args, "--url").startswith("file://")))
 
 
-def check_vendor(cmds: list[Cmd], issues: list[Issue]) -> None:
+def vendor_issue(cmds: list[Cmd], issues: list[Issue]) -> bool:
+    """报告离线仓库缺失或落点错误；返回落点是否合规。"""
     cmd = repo_map(cmds).get(LOCAL_REPO)
     if cmd is None:
         issues.append(Issue("K015", 1, f"missing offline repo: {LOCAL_REPO}"))
-        return
+        return False
     url = opt_val(cmd.args, "--baseurl")
     if url != VENDOR_URL:
         issues.append(Issue("K015", cmd.num,
                             f"{LOCAL_REPO} must use {VENDOR_URL}"))
-        return
-    if is_offline(cmds):
+        return False
+    return True
+
+
+def check_vendor(cmds: list[Cmd], issues: list[Issue]) -> None:
+    if all((vendor_issue(cmds, issues), is_offline(cmds))):
         check_off_src(cmds, issues)
 
 
 def check_off_src(cmds: list[Cmd], issues: list[Issue]) -> None:
     for cmd in cmds:
-        if cmd.name == "url" and opt_val(cmd.args, "--url") != VENDOR_URL:
-            issues.append(Issue("K015", cmd.num,
-                                "offline source must be the payload"))
-        elif cmd.name == "repo" and opt_val(cmd.args, "--name") != LOCAL_REPO:
-            issues.append(Issue("K015", cmd.num,
-                                "offline recipe must not add repos"))
+        emit_all(issues, (
+            (all((cmd.name == "url",
+                  opt_val(cmd.args, "--url") != VENDOR_URL)),
+             "K015", cmd.num, "offline source must be the payload"),
+            (all((cmd.name == "repo",
+                  opt_val(cmd.args, "--name") != LOCAL_REPO)),
+             "K015", cmd.num, "offline recipe must not add repos"),
+        ))
 
 
 def strict(body: list[tuple[int, str]]) -> bool:
-    return any(line.split(";", 1)[0].strip() == "set -eu"
-               for _, line in body)
+    return any(map(lambda pair: pair[1].split(";", 1)[0].strip() == "set -eu",
+                   body))
 
 
 def check_scripts(sects: list[Sect], issues: list[Issue]) -> None:
-    for sect in sects:
-        if sect.name not in SCRIPTS:
-            continue
-        if not strict(sect.body):
-            issues.append(Issue("K008", sect.num,
-                                f"%{sect.name} without set -eu"))
-        if sect.name == "post" and not has_opt(sect.opts, "--log"):
-            issues.append(Issue("K009", sect.num, "%post without --log"))
+    for sect in filter(lambda sect: sect.name in SCRIPTS, sects):
+        emit_if(issues, not strict(sect.body), "K008", sect.num,
+                f"%{sect.name} without set -eu")
+        emit_if(issues,
+                all((sect.name == "post", not has_opt(sect.opts, "--log"))),
+                "K009", sect.num, "%post without --log")
 
 
 def _stop_head(cmds: list[Cmd], stops: list[Cmd],
                issues: list[Issue]) -> None:
     for cmd in stops[1:]:
         issues.append(Issue("K010", cmd.num, f"extra stop: {cmd.name}"))
-    if cmds[-1].name not in STOP:
-        issues.append(Issue("K010", cmds[-1].num,
-                            f"{cmds[-1].name} after {stops[0].name}"))
+    emit_if(issues, cmds[-1].name not in STOP, "K010", cmds[-1].num,
+            f"{cmds[-1].name} after {stops[0].name}")
 
 
 def check_stop(cmds: list[Cmd], issues: list[Issue]) -> None:
-    stops = [cmd for cmd in cmds if cmd.name in STOP]
-    if not cmds or not stops:
-        issues.append(Issue("K010", 1, "missing reboot/poweroff"))
+    stops = list(filter(lambda cmd: cmd.name in STOP, cmds))
+    if all((cmds, stops)):
+        _stop_head(cmds, stops, issues)
         return
-    _stop_head(cmds, stops, issues)
+    issues.append(Issue("K010", 1, "missing reboot/poweroff"))
 
 
 def check_dup(cmds: list[Cmd], issues: list[Issue]) -> None:
     seen: set[str] = set()
-    for cmd in cmds:
-        if cmd.name not in SINGLETON:
-            continue
-        if cmd.name in seen:
-            issues.append(Issue("K011", cmd.num, f"duplicate {cmd.name}"))
+    for cmd in filter(lambda cmd: cmd.name in SINGLETON, cmds):
+        emit_if(issues, cmd.name in seen, "K011", cmd.num,
+                f"duplicate {cmd.name}")
         seen.add(cmd.name)
 
 
 def check_mode(cmds: list[Cmd], issues: list[Issue]) -> None:
-    names = {cmd.name for cmd in cmds}
-    if "text" in names and "graphical" in names:
-        issues.append(Issue("K012", 1, "text and graphical both set"))
+    names = set(map(attrgetter("name"), cmds))
+    emit_if(issues, all(("text" in names, "graphical" in names)), "K012", 1,
+            "text and graphical both set")
 
 
 def arg_issue(cmd: Cmd, tok: str, issues: list[Issue]) -> None:
-    if not tok.startswith("-"):
-        if cmd.name not in BARE:
-            issues.append(Issue("K016", cmd.num, f"stray argument: {tok}"))
+    if tok.startswith("-"):
+        opt = tok.split("=", 1)[0]
+        emit_if(issues, all((cmd.name == "user", opt not in USER_OPTS)),
+                "K016", cmd.num, f"unknown user option: {opt}")
         return
-    opt = tok.split("=", 1)[0]
-    if cmd.name == "user" and opt not in USER_OPTS:
-        issues.append(Issue("K016", cmd.num, f"unknown user option: {opt}"))
+    emit_if(issues, cmd.name not in BARE, "K016", cmd.num,
+            f"stray argument: {tok}")
+
+
+def split_args(cmd: Cmd, issues: list[Issue]) -> list[str] | None:
+    """按 shell 规则拆词；引号不闭合时报 K016 并返回 None。"""
+    try:
+        return shlex.split(cmd.args)
+    except ValueError:
+        issues.append(Issue("K016", cmd.num, f"unbalanced quote: {cmd.name}"))
+        return None
+
+
+def check_tokens(cmd: Cmd, toks: list[str], issues: list[Issue]) -> None:
+    for tok in toks:
+        arg_issue(cmd, tok, issues)
 
 
 def check_args(cmds: list[Cmd], issues: list[Issue]) -> None:
     for cmd in cmds:
-        try:
-            toks = shlex.split(cmd.args)
-        except ValueError:
-            issues.append(Issue("K016", cmd.num,
-                                f"unbalanced quote: {cmd.name}"))
-            continue
-        for tok in toks:
-            arg_issue(cmd, tok, issues)
+        toks = split_args(cmd, issues)
+        if toks is not None:
+            check_tokens(cmd, toks, issues)
+
+
+def safe_expand(text: str, base: Path, issues: list[Issue]) -> str:
+    """展开嵌入片段；失败时登记 K019 并保留原文。"""
+    try:
+        return expand(text, base)
+    except EmbedError as err:
+        issues.append(Issue("K019", err.line, str(err)))
+        return text
 
 
 def check_embed(text: str, base: Path, issues: list[Issue]) -> str:
     """报 K019 并返回展开后的配方；展开失败时保留原文继续静态检查。"""
     for line, msg in audit(text):
         issues.append(Issue("K019", line, msg))
-    try:
-        return expand(text, base)
-    except EmbedError as err:
-        issues.append(Issue("K019", err.line, str(err)))
-        return text
+    return safe_expand(text, base, issues)
 
 
 def lint_text(text: str, base: Path | None = None) -> list[Issue]:
@@ -605,7 +649,7 @@ def parse_argv(argv: list[str]) -> tuple[Path, list[Path]]:
     rest = list(argv)
     while rest:
         arg = rest.pop(0)
-        if arg == "--include-dir" and rest:
+        if all((arg == "--include-dir", rest)):
             base = Path(rest.pop(0))
         elif arg.startswith("--include-dir="):
             base = Path(arg.split("=", 1)[1])
@@ -614,22 +658,36 @@ def parse_argv(argv: list[str]) -> tuple[Path, list[Path]]:
     return base, targets
 
 
-def main(argv: list[str]) -> int:
-    root = Path(__file__).resolve().parent.parent
+def get_targets(argv: list[str], root: Path) -> tuple[Path, list[Path]]:
+    """解析参数；未给文件时回落到仓库内全部 kickstart。"""
     base, targets = parse_argv(argv[1:])
     if not targets:
         targets = sorted((root / "kickstart").glob("*.ks"))
-    if not targets:
-        print("ks_lint: no kickstart file found", file=sys.stderr)
-        return 2
+    return base, targets
+
+
+def lint_all(targets: list[Path], base: Path) -> int | None:
+    """逐个校验并输出；读取失败返回 None。"""
     total = 0
     for path in targets:
         try:
             issues = lint_ks(path, base)
         except OSError as err:
             print(f"ks_lint: {err}", file=sys.stderr)
-            return 2
+            return None
         total += dump(path, issues)
+    return total
+
+
+def main(argv: list[str]) -> int:
+    root = Path(__file__).resolve().parent.parent
+    base, targets = get_targets(argv, root)
+    if not targets:
+        print("ks_lint: no kickstart file found", file=sys.stderr)
+        return 2
+    total = lint_all(targets, base)
+    if total is None:
+        return 2
     return report("ks_lint", total)
 
 

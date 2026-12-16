@@ -56,10 +56,12 @@ driver_of()
 {
     local drv
 
-    [ -e "$1/device/driver" ] || return 1
-    drv=$(readlink -f "$1/device/driver") || return 1
+    drv=$(readlink -f "$1/device/driver" 2>/dev/null)
+    [ -e "$1/device/driver" -a -n "${drv}" ] || return 1
     drv=${drv##*/}
-    [ "${drv}" = "${PLATFORM}" ] && return 1
+    case "${drv}" in
+    "${PLATFORM}") return 1 ;;
+    esac
     printf '%s\n' "${drv}"
 }
 
@@ -88,8 +90,10 @@ card_out()
     local out
 
     for out in "$1"-*; do
-        [ -d "${out}" ] || continue
-        [ "$(cat "${out}/status" 2>/dev/null)" = connected ] || continue
+        case "$(cat "${out}/status" 2>/dev/null)" in
+        connected) ;;
+        *) continue ;;
+        esac
         out_verdict "${out}" "$2"
         return 0
     done

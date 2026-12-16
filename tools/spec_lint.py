@@ -52,7 +52,7 @@ import re
 import sys
 from pathlib import Path
 
-from lint_common import Issue, dump, report
+from lint_common import Issue, dump, emit_all, emit_if, match_lines, report
 
 REQUIRED = ("Name", "Version", "Release", "Summary", "License",
             "URL", "Source0")
@@ -96,12 +96,19 @@ RPM = re.compile(rf"^#\s*{DIRECTIVE}\s*source-rpm\s+(\S+)\s+(\S+)\s+"
 DIRECTIVE_LINE = re.compile(rf"^\s*#\s*{DIRECTIVE}")
 CMT = re.compile(r"^\s*#")
 CMT_MACRO = re.compile(r"(?<!%)%(?:\{|\w)")
+COMMENT_HIT = re.compile(rf"^\s*#(?!\s*{DIRECTIVE}).*?"
+                         r"(?P<mac>(?<!%)%(?:\{|\w))")
+DEFINE = re.compile(r"^%(?:define|undefine)\b")
+BUILDROOT = re.compile(r"^BuildRoot\s*:")
+VER_ID = re.compile(r'^VERSION_ID="?([^"\n]+)"?$', re.M)
+VARIANT = re.compile(r"^VARIANT_ID=", re.M)
 # command -v 对 shell 内建回的是名字而不是路径（true 就回 "true"）。把它
 # 塞进 $( ) 当文件来源，install/cp 取到的是当前目录下的同名文件，构建期
 # 必失败（run 42815827730 的 %check）。判存在的写法 `command -v X >/dev/null`
 # 不在本规则内。
 SUB_BUILTIN = re.compile(r"\$\(\s*command\s+-v\s+"
                          r"(?:true|false|test|echo|printf|cd|umask)\b")
+SUBCMD = re.compile(r"^(?!\s*#).*?" + SUB_BUILTIN.pattern)
 # %check 里对单元的逐字断言是「单元与判据同源」的唯一执行面：断言串在本仓
 # spec、单元在 system/units，两处各自演化时断言恒假却不报错，直到镜像组装
 # 走完 %check 才亮红（0.0.5 的 aarch64 组装即停在这里，已越过约四十分钟的
@@ -127,22 +134,29 @@ def collect_macros(lines: list[str]) -> dict[str, str]:
 def expand(text: str, macros: dict[str, str], depth: int = 0) -> str:
     if depth > 8:
         return text
-    out = text
-    for name, val in macros.items():
-        out = out.replace("%{" + name + "}", val)
+    out = _subst(text, macros)
     if out == text:
         return out
     return expand(out, macros, depth + 1)
 
 
+def _subst(text: str, macros: dict[str, str]) -> str:
+    for name, val in macros.items():
+        text = text.replace("%{" + name + "}", val)
+    return text
+
+
+def head_lines(lines: list[str]):
+    """首个段头之前的源码行（行号, 去注释文本）。"""
+    for num, raw in enumerate(lines, 1):
+        if SEC.match(raw):
+            return
+        yield num, strip_cmt(raw)
+
+
 def parse_tags(lines: list[str]) -> dict[str, tuple[int, str]]:
     tags: dict[str, tuple[int, str]] = {}
-    for num, raw in enumerate(lines, 1):
-        line = strip_cmt(raw)
-        if not line:
-            continue
-        if SEC.match(raw):
-            break
+    for num, line in head_lines(lines):
         hit = TAG.match(line)
         if hit:
             tags.setdefault(hit.group(1), (num, hit.group(2).strip()))
@@ -150,21 +164,19 @@ def parse_tags(lines: list[str]) -> dict[str, tuple[int, str]]:
 
 
 def parse_secs(lines: list[str]) -> list[tuple[str, str, int]]:
-    out = []
-    for num, raw in enumerate(lines, 1):
-        hit = SEC.match(raw.rstrip())
-        if hit:
-            out.append((hit.group(1), (hit.group(2) or "").strip(), num))
-    return out
+    return [(hit.group(1), (hit.group(2) or "").strip(), num)
+            for num, hit in match_lines(SEC, map(str.rstrip, lines))]
 
 
 def walk_files(root: Path) -> dict[str, list[Path]]:
     index: dict[str, list[Path]] = {}
-    for path in root.rglob("*"):
-        if ".git" in path.parts or not path.is_file():
-            continue
+    for path in filter(tracked_file, root.rglob("*")):
         index.setdefault(path.name, []).append(path)
     return index
+
+
+def tracked_file(path: Path) -> bool:
+    return path.is_file() and ".git" not in path.parts
 
 
 def build_index(roots: list[Path]) -> dict[str, set[Path]]:
@@ -177,101 +189,92 @@ def build_index(roots: list[Path]) -> dict[str, set[Path]]:
 
 def check_req(tags: dict, issues: list[Issue]) -> None:
     """必需字段与架构声明：缺一项，rpmbuild 就不会给出可用的包。"""
-    for name in REQUIRED:
-        if name not in tags:
-            issues.append(Issue("E001", 1, f"missing required tag: {name}"))
-    if not ARCH & set(tags):
-        issues.append(Issue("E001", 1, "missing BuildArch or ExclusiveArch"))
+    emit_all(issues, [(name not in tags, "E001", 1,
+                       f"missing required tag: {name}")
+                      for name in REQUIRED])
+    emit_if(issues, not ARCH & set(tags), "E001", 1,
+            "missing BuildArch or ExclusiveArch")
 
 
 def check_meta(tags: dict, issues: list[Issue]) -> None:
     """取值受限的字段：许可证须在允许清单内，发行号须带 %{?dist}。"""
-    if "License" in tags:
-        num, val = tags["License"]
-        if val not in SPDX:
-            issues.append(Issue("E004", num, f"license not allowed: {val}"))
-    if "Release" in tags:
-        num, val = tags["Release"]
-        if not val.endswith("%{?dist}"):
-            issues.append(Issue("E003", num, "Release must end with %{?dist}"))
+    check_license(tags.get("License"), issues)
+    check_release(tags.get("Release"), issues)
+
+
+def check_license(item: tuple[int, str] | None,
+                  issues: list[Issue]) -> None:
+    if item:
+        num, val = item
+        emit_if(issues, val not in SPDX, "E004", num,
+                f"license not allowed: {val}")
+
+
+def check_release(item: tuple[int, str] | None,
+                  issues: list[Issue]) -> None:
+    if item:
+        num, val = item
+        emit_if(issues, not val.endswith("%{?dist}"), "E003", num,
+                "Release must end with %{?dist}")
 
 
 def check_name(tags: dict, path: Path, issues: list[Issue]) -> None:
-    if "Name" not in tags:
+    item = tags.get("Name")
+    if item is None:
         return
-    num, val = tags["Name"]
-    if not val.startswith("airymaxos-"):
-        issues.append(Issue("E002", num, f"bad package prefix: {val}"))
-    if val != path.stem:
-        issues.append(Issue("E014", num, "file name differs from Name"))
+    num, val = item
+    emit_if(issues, not val.startswith("airymaxos-"), "E002", num,
+            f"bad package prefix: {val}")
+    emit_if(issues, val != path.stem, "E014", num,
+            "file name differs from Name")
 
 
 def parse_gen(lines: list[str]) -> set[str]:
-    out: set[str] = set()
-    for raw in lines:
-        hit = GEN.match(raw.strip())
-        if hit:
-            out.add(hit.group(1))
-    return out
+    return {hit.group(1)
+            for _, hit in match_lines(GEN, map(str.strip, lines))}
 
 
 def parse_roots(lines: list[str], path: Path) -> list[tuple[int, Path]]:
-    out = []
-    for num, raw in enumerate(lines, 1):
-        hit = ROOT.match(raw.strip())
-        if hit:
-            out.append((num, (path.parent / hit.group(1)).resolve()))
-    return out
+    return [(num, (path.parent / hit.group(1)).resolve())
+            for num, hit in match_lines(ROOT, map(str.strip, lines))]
 
 
 def parse_bundles(lines: list[str], path: Path,
                   ver: str) -> list[tuple[int, Path, str]]:
-    out = []
-    for num, raw in enumerate(lines, 1):
-        hit = BUNDLE.match(raw.strip())
-        if hit:
-            src = (path.parent / hit.group(1)).resolve()
-            out.append((num, src, f"{src.name}-{ver}.tar.gz"))
-    return out
+    rows = []
+    for num, hit in match_lines(BUNDLE, map(str.strip, lines)):
+        src = (path.parent / hit.group(1)).resolve()
+        rows.append((num, src, f"{src.name}-{ver}.tar.gz"))
+    return rows
 
 
 def parse_fetch(lines: list[str],
                 pattern: re.Pattern) -> list[tuple[int, str, str, str]]:
-    out = []
-    for num, raw in enumerate(lines, 1):
-        hit = pattern.match(raw.strip())
-        if hit:
-            out.append((num, hit.group(1), hit.group(2), hit.group(3)))
-    return out
+    return [(num, hit.group(1), hit.group(2), hit.group(3))
+            for num, hit in match_lines(pattern, map(str.strip, lines))]
 
 
 def bad_source(name: str, url: str) -> bool:
     """Source 名不能带路径分隔符，地址必须是 https 且不带宏。"""
-    return "/" in name or not url.startswith("https://") or "%" in url
+    return any(("/" in name, not url.startswith("https://"), "%" in url))
 
 
 def source_problems(kind: str, num: int, name: str, url: str, refs: set[str],
                     index: dict[str, set[Path]], seen: set[str],
                     issues: list[Issue]) -> None:
     """按固定次序记下这一条 source 的问题：形态、重名、未引用、被提交。"""
-    if bad_source(name, url):
-        issues.append(Issue("E010", num, f"bad {kind}: {name} {url}"))
-    if name in seen:
-        issues.append(Issue("E010", num, f"duplicate {kind}: {name}"))
-    if name not in refs:
-        issues.append(Issue("E010", num, f"{kind} not referenced: {name}"))
-    if index.get(name):
-        issues.append(Issue("E010", num,
-                            f"{kind} must not be committed: {name}"))
+    emit_all(issues, [
+        (bad_source(name, url), "E010", num, f"bad {kind}: {name} {url}"),
+        (name in seen, "E010", num, f"duplicate {kind}: {name}"),
+        (name not in refs, "E010", num, f"{kind} not referenced: {name}"),
+        (bool(index.get(name)), "E010", num,
+         f"{kind} must not be committed: {name}"),
+    ])
 
 
 def source_refs(tags: dict, macros: dict[str, str]) -> set[str]:
     """%Source/%Patch 展开后的文件名，用作「这一条 source 是否被引用」的判据。"""
-    refs: set[str] = set()
-    for tag in tags:
-        if SRC.match(tag):
-            refs.add(expand(tags[tag][1], macros))
-    return refs
+    return {expand(tags[tag][1], macros) for tag in filter(SRC.match, tags)}
 
 
 def check_fetch(kind: str, items: list[tuple[int, str, str, str]],
@@ -292,16 +295,18 @@ def bundle_problems(num: int, src: Path, name: str, refs: set[str],
     if not src.is_dir():
         issues.append(Issue("E010", num, f"missing source bundle: {src}"))
         return False
-    if not any(item.is_file() for item in src.rglob("*")):
-        issues.append(Issue("E010", num, f"empty source bundle: {src}"))
-    if name in seen:
-        issues.append(Issue("E010", num, f"duplicate source bundle: {name}"))
-    if name not in refs:
-        issues.append(Issue("E010", num, f"bundle not referenced: {name}"))
-    if index.get(name):
-        issues.append(Issue("E010", num,
-                            f"bundle must not be committed: {name}"))
+    emit_all(issues, [
+        (not bundle_file(src), "E010", num, f"empty source bundle: {src}"),
+        (name in seen, "E010", num, f"duplicate source bundle: {name}"),
+        (name not in refs, "E010", num, f"bundle not referenced: {name}"),
+        (bool(index.get(name)), "E010", num,
+         f"bundle must not be committed: {name}"),
+    ])
     return True
+
+
+def bundle_file(src: Path) -> bool:
+    return any(item.is_file() for item in src.rglob("*"))
 
 
 def check_bundles(bundles: list[tuple[int, Path, str]], tags: dict,
@@ -319,25 +324,29 @@ def check_srcs(tags: dict, index: dict[str, set[Path]],
                macros: dict[str, str], gen: set[str],
                issues: list[Issue]) -> None:
     seen: set[str] = set()
-    for tag in sorted(tags):
-        if not SRC.match(tag):
-            continue
+    for tag in sorted(filter(SRC.match, tags)):
         num, raw = tags[tag]
-        val = expand(raw, macros)
-        if "/" in val:
-            issues.append(Issue("E010", num, "Source must be a file name"))
-            continue
-        if val in seen:
-            issues.append(Issue("E010", num, f"duplicate source: {val}"))
-            continue
-        seen.add(val)
-        if val in gen:
-            continue
-        hits = index.get(val, set())
-        if not hits:
-            issues.append(Issue("E010", num, f"missing source: {val}"))
-        elif len(hits) > 1:
-            issues.append(Issue("E010", num, f"ambiguous source: {val}"))
+        check_src(expand(raw, macros), num, index, gen, seen, issues)
+
+
+def check_src(val: str, num: int, index: dict[str, set[Path]],
+              gen: set[str], seen: set[str], issues: list[Issue]) -> None:
+    if "/" in val:
+        issues.append(Issue("E010", num, "Source must be a file name"))
+        return
+    if val in seen:
+        issues.append(Issue("E010", num, f"duplicate source: {val}"))
+        return
+    seen.add(val)
+    if val in gen:
+        return
+    check_src_hits(index.get(val, set()), val, num, issues)
+
+
+def check_src_hits(hits: set[Path], val: str, num: int,
+                   issues: list[Issue]) -> None:
+    emit_if(issues, not hits, "E010", num, f"missing source: {val}")
+    emit_if(issues, len(hits) > 1, "E010", num, f"ambiguous source: {val}")
 
 
 def spec_roots(path: Path, root: Path) -> list[Path]:
@@ -361,15 +370,23 @@ def src_hashes(path: Path, root: Path) -> dict[str, str]:
         if not SRC_PATCH.match(tag):
             continue
         name = expand(raw, macros)
-        hits = local.get(name)
-        if hits is None:
-            if not wide:
-                wide = build_index(spec_roots(path, root))
-            hits = wide.get(name)
+        hits = local_hits(name, local, wide, path, root)
         if hits and len(hits) == 1:
             out[name] = hashlib.sha256(
                 next(iter(hits)).read_bytes()).hexdigest()
     return out
+
+
+def local_hits(name: str, local: dict[str, set[Path]],
+               wide: dict[str, set[Path]], path: Path,
+               root: Path) -> set[Path] | None:
+    """先在配方目录找；找不到时按需建宽索引并缓存。"""
+    hits = local.get(name)
+    if hits is not None:
+        return hits
+    if not wide:
+        wide.update(build_index(spec_roots(path, root)))
+    return wide.get(name)
 
 
 def check_shared(paths: list[Path], root: Path) -> list[Issue]:
@@ -379,30 +396,47 @@ def check_shared(paths: list[Path], root: Path) -> list[Issue]:
             hits = src_hashes(path, root)
         except OSError as err:
             return [Issue("E019", 1, f"cannot read {err.filename}")]
-        for name, sha in hits.items():
-            seen.setdefault(name, {}).setdefault(sha, []).append(path.name)
+        add_hashes(seen, path.name, hits)
+    return shared_issues(seen)
+
+
+def add_hashes(seen: dict[str, dict[str, list[str]]], who: str,
+               hits: dict[str, str]) -> None:
+    for name, sha in hits.items():
+        seen.setdefault(name, {}).setdefault(sha, []).append(who)
+
+
+def shared_issues(seen: dict[str, dict[str, list[str]]]) -> list[Issue]:
     issues: list[Issue] = []
     for name in sorted(seen):
-        groups = seen[name]
-        if len(groups) < 2:
-            continue
-        who = ", ".join(sorted(p for lst in groups.values() for p in lst))
-        issues.append(Issue("E019", 1, f"source name with differing "
-                                      f"content: {name} ({who})"))
+        emit_shared(issues, name, seen[name])
     return issues
+
+
+def emit_shared(issues: list[Issue], name: str,
+                groups: dict[str, list[str]]) -> None:
+    if len(groups) < 2:
+        return
+    who = ", ".join(sorted(p for lst in groups.values() for p in lst))
+    issues.append(Issue("E019", 1, f"source name with differing "
+                                  f"content: {name} ({who})"))
 
 
 def check_secs(secs: list[tuple[str, str, int]],
                issues: list[Issue]) -> None:
     names = [item[0] for item in secs]
-    for name in MUST:
-        if name not in names:
-            issues.append(Issue("E007", 1, f"missing section: %{name}"))
+    emit_all(issues, [(name not in names, "E007", 1,
+                       f"missing section: %{name}")
+                      for name in MUST])
+    check_subs(names, issues)
+
+
+def check_subs(names: list[str], issues: list[Issue]) -> None:
     subs = names.count("package")
-    if names.count("files") < subs + 1:
-        issues.append(Issue("E009", 1, "subpackage without %files"))
-    if names.count("description") < subs + 1:
-        issues.append(Issue("E009", 1, "subpackage without %description"))
+    emit_if(issues, names.count("files") < subs + 1, "E009", 1,
+            "subpackage without %files")
+    emit_if(issues, names.count("description") < subs + 1, "E009", 1,
+            "subpackage without %description")
 
 
 def sec_end(lines: list[str], secs: list[tuple[str, str, int]],
@@ -413,11 +447,22 @@ def sec_end(lines: list[str], secs: list[tuple[str, str, int]],
     return len(lines)
 
 
+def named_secs(secs: list[tuple[str, str, int]],
+               name: str) -> list[tuple[int, tuple[str, str, int]]]:
+    """按段名筛出 (段序号, 段项)，保留原始次序。"""
+    return [(pos, item) for pos, item in enumerate(secs)
+            if item[0] == name]
+
+
 def files_body(lines: list[str], secs: list[tuple[str, str, int]],
                pos: int) -> list[str]:
     """%files 段正文：去注释与空行后的行。"""
-    body = [strip_cmt(x) for x in lines[secs[pos][2]:sec_end(lines, secs, pos)]]
-    return [x for x in body if x]
+    out = []
+    for raw in lines[secs[pos][2]:sec_end(lines, secs, pos)]:
+        line = strip_cmt(raw)
+        if line:
+            out.append(line)
+    return out
 
 
 def report_files(num: int, body: list[str], issues: list[Issue]) -> None:
@@ -425,34 +470,43 @@ def report_files(num: int, body: list[str], issues: list[Issue]) -> None:
     if not body:
         issues.append(Issue("E008", num, "%files section is empty"))
         return
-    if not any(x.startswith(("/", "%")) for x in body):
-        issues.append(Issue("E008", num, "%files has no path"))
+    emit_if(issues, not has_path(body), "E008", num, "%files has no path")
+
+
+def has_path(body: list[str]) -> bool:
+    return any(x.startswith(("/", "%")) for x in body)
 
 
 def check_files(lines: list[str], secs: list[tuple[str, str, int]],
                 issues: list[Issue]) -> None:
-    for pos, (name, _arg, num) in enumerate(secs):
-        if name != "files":
-            continue
+    for pos, (_name, _arg, num) in named_secs(secs, "files"):
         report_files(num, files_body(lines, secs, pos), issues)
 
 
 def chg_body(lines: list[str], secs: list[tuple[str, str, int]]
              ) -> tuple[int, list[str]] | None:
     """最后一处 %changelog 的起始行与去空行正文；没有该段时返回 None。"""
-    logs = [item for item in secs if item[0] == "changelog"]
+    logs = named_secs(secs, "changelog")
     if not logs:
         return None
-    num = logs[-1][2]
-    return num, [x for x in lines[num:] if x.strip()]
+    num = logs[-1][1][2]
+    return num, body_lines(lines, num)
+
+
+def body_lines(lines: list[str], num: int) -> list[str]:
+    return [x for x in lines[num:] if x.strip()]
 
 
 def log_head(num: int, body: list[str], issues: list[Issue]) -> None:
     """头部行与首条条目：rpm 要求两者格式合规且至少有一条记录。"""
-    if not LOG.match(body[0].strip()):
-        issues.append(Issue("E011", num + 1, "bad changelog header"))
-    if len(body) < 2 or not body[1].lstrip().startswith("- "):
-        issues.append(Issue("E011", num + 1, "missing changelog entry"))
+    emit_if(issues, not LOG.match(body[0].strip()), "E011", num + 1,
+            "bad changelog header")
+    emit_if(issues, not has_entry(body), "E011", num + 1,
+            "missing changelog entry")
+
+
+def has_entry(body: list[str]) -> bool:
+    return len(body) > 1 and body[1].lstrip().startswith("- ")
 
 
 def check_log(lines: list[str], secs: list[tuple[str, str, int]],
@@ -474,9 +528,8 @@ def check_log(lines: list[str], secs: list[tuple[str, str, int]],
 def check_dow(lines: list[str], start: int, issues: list[Issue]) -> None:
     for off in range(start, len(lines)):
         tag = chg_tag(lines[off].strip())
-        if tag is None:
-            continue
-        issues.append(Issue("E017", off + 1, f"changelog weekday is {tag}"))
+        emit_if(issues, tag is not None, "E017", off + 1,
+                f"changelog weekday is {tag}")
 
 
 def chg_tag(line: str) -> str | None:
@@ -494,26 +547,20 @@ def chg_tag(line: str) -> str | None:
 
 
 def check_cmt(lines: list[str], issues: list[Issue]) -> None:
-    for num, raw in enumerate(lines, 1):
-        if not CMT.match(raw) or DIRECTIVE_LINE.match(raw):
-            continue
-        hit = CMT_MACRO.search(raw)
-        if hit:
-            issues.append(Issue("E015", num,
-                                f"escape macro in comment: {hit.group(0)}"))
+    for num, hit in match_lines(COMMENT_HIT, lines):
+        issues.append(Issue("E015", num,
+                            f"escape macro in comment: {hit.group('mac')}"))
 
 
 def check_scan(lines: list[str], issues: list[Issue]) -> None:
     for num, raw in enumerate(lines, 1):
-        if re.match(r"^%(?:define|undefine)\b", raw):
-            issues.append(Issue("E005", num, "use %global, not %define"))
-        if re.match(r"^BuildRoot\s*:", raw):
-            issues.append(Issue("E006", num, "BuildRoot is forbidden"))
-        if BAD.search(raw):
-            issues.append(Issue("E013", num, "placeholder marker found"))
-        if not CMT.match(raw) and SUB_BUILTIN.search(raw):
-            issues.append(Issue("E018", num, "command -v of a builtin is "
-                                             "not a file path"))
+        emit_if(issues, DEFINE.match(raw), "E005", num,
+                "use %global, not %define")
+        emit_if(issues, BUILDROOT.match(raw), "E006", num,
+                "BuildRoot is forbidden")
+        emit_if(issues, BAD.search(raw), "E013", num, "placeholder marker found")
+        emit_if(issues, SUBCMD.search(raw), "E018", num,
+                "command -v of a builtin is not a file path")
 
 
 def unit_path(lines: list[str], start: int, end: int, roots: list[Path],
@@ -548,6 +595,10 @@ def unit_assert(lines: list[str], num: int, end: int, roots: list[Path],
         return None
     rel, src = got
     needle = hit.group("needle").replace("%%", "%")
+    return absent_issue(rel, src, needle, num)
+
+
+def absent_issue(rel: str, src: Path, needle: str, num: int) -> Issue | None:
     body = {raw.rstrip() for raw in
             src.read_text(encoding="utf-8").splitlines()}
     if needle in body:
@@ -559,10 +610,8 @@ def check_units(lines: list[str], secs: list[tuple[str, str, int]],
                 roots: list[Path], macros: dict[str, str],
                 issues: list[Issue]) -> None:
     """%check 对单元的逐字断言必须在源文件里逐字存在。"""
-    for pos, (name, _, start) in enumerate(secs):
-        if name != "check":
-            continue
-        end = secs[pos + 1][2] if pos + 1 < len(secs) else len(lines) + 1
+    for pos, (_name, _arg, start) in named_secs(secs, "check"):
+        end = sec_end(lines, secs, pos) + 1
         for num in range(start + 1, end):
             bad = unit_assert(lines, num, end, roots, macros)
             if bad:
@@ -576,18 +625,38 @@ def check_ver(ver: str, root: Path, issues: list[Issue]) -> None:
     except OSError:
         issues.append(Issue("E012", 1, f"cannot read {path}"))
         return
-    hit = re.search(r'^VERSION_ID="?([^"\n]+)"?$', text, re.M)
+    check_ver_id(ver, text, issues)
+    check_variant(text, issues)
+
+
+def check_ver_id(ver: str, text: str, issues: list[Issue]) -> None:
+    hit = VER_ID.search(text)
     if not hit:
         issues.append(Issue("E012", 1, "VERSION_ID missing in os-release"))
-    elif hit.group(1) != ver:
-        issues.append(Issue("E012", 1, f"version {ver} != "
-                                       f"VERSION_ID {hit.group(1)}"))
-    var = re.search(r"^VARIANT_ID=", text, re.M)
-    if var:
-        num = text.count("\n", 0, var.start()) + 1
-        issues.append(Issue("E016", num, "VARIANT_ID breaks openEuler "
-                                         "scriptlets that lack variant "
-                                         "assets"))
+        return
+    emit_if(issues, hit.group(1) != ver, "E012", 1,
+            f"version {ver} != VERSION_ID {hit.group(1)}")
+
+
+def check_variant(text: str, issues: list[Issue]) -> None:
+    var = VARIANT.search(text)
+    if not var:
+        return
+    num = text.count("\n", 0, var.start()) + 1
+    issues.append(Issue("E016", num, "VARIANT_ID breaks openEuler "
+                                     "scriptlets that lack variant "
+                                     "assets"))
+
+
+def spec_roots_list(lines: list[str], path: Path, root: Path,
+                    issues: list[Issue]) -> list[Path]:
+    roots = [root]
+    for num, extra in parse_roots(lines, path):
+        if extra.is_dir():
+            roots.append(extra)
+        else:
+            issues.append(Issue("E010", num, f"missing source root: {extra}"))
+    return roots
 
 
 def lint_text(text: str, path: Path, root: Path) -> list[Issue]:
@@ -599,12 +668,7 @@ def lint_text(text: str, path: Path, root: Path) -> list[Issue]:
     macros["version"] = ver
     gen = {expand(item, macros) for item in parse_gen(lines)}
     issues: list[Issue] = []
-    roots = [root]
-    for num, extra in parse_roots(lines, path):
-        if extra.is_dir():
-            roots.append(extra)
-        else:
-            issues.append(Issue("E010", num, f"missing source root: {extra}"))
+    roots = spec_roots_list(lines, path, root, issues)
     index = build_index(roots)
     gen |= check_bundles(parse_bundles(lines, path, ver), tags, index,
                          macros, issues)

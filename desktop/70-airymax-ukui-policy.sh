@@ -28,14 +28,8 @@ kylin-ai-assistant.service"
 unit_exists()
 {
     local unit="$1"
-    local dir
 
-    for dir in /etc/systemd/system /usr/lib/systemd/system; do
-        if [ -e "${dir}/${unit}" ]; then
-            return 0
-        fi
-    done
-    return 1
+    [ -e "/etc/systemd/system/${unit}" -o -e "/usr/lib/systemd/system/${unit}" ]
 }
 
 for unit in ${AIRY_AI_UNITS}; do

@@ -53,11 +53,12 @@ vt_dev()
 {
     local active vt
 
-    [ -r "${CONSOLE_ACTIVE}" ] && [ -r "${VT_ACTIVE}" ] || return 1
+    [ -r "${CONSOLE_ACTIVE}" -a -r "${VT_ACTIVE}" ] || return 1
     active=$(<"${CONSOLE_ACTIVE}")
     vt=$(<"${VT_ACTIVE}")
-    [ -n "${vt}" ] || return 1
-    [ "${active##* }" = "${vt}" ] && return 1
+    case "${vt}" in
+    '' | "${active##* }") return 1 ;;
+    esac
     [ -w "${VT_DIR}/${vt}" ] || return 1
     printf '%s/%s\n' "${VT_DIR}" "${vt}"
 }
@@ -103,8 +104,10 @@ unit_state()
     local out
 
     out=$(systemctl show -p ActiveState -p SubState -p Result \
-        -p NRestarts -p MainPID "$1" 2>/dev/null) || return 0
-    [ -n "${out}" ] || return 0
+        -p NRestarts -p MainPID "$1" 2>/dev/null)
+    case "${out}" in
+    '') return 0 ;;
+    esac
     printf 'AIRYMAX-UNIT-STATE|%s|%s\n' "$1" "${out//$'\n'/ }"
 }
 
@@ -135,7 +138,7 @@ boot_health()
         say 'AIRYMAX-BOOT-DEGRADED failed=unknown units=none\n'
         return 1
     fi
-    if [ -n "${base}" ] && [ -s "${base}" ]; then
+    if [ -n "${base}" -a -s "${base}" ]; then
         list=$(printf '%s\n' "${list}" |
             awk 'NR == FNR { skip[$0] = 1; next }
                  NF && !($0 in skip)' "${base}" -)

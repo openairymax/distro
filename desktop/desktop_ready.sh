@@ -92,14 +92,10 @@ READY_ID=""
 
 session_exec()
 {
-    local line value=""
+    local value
 
     [ -r "${UKUI_SESSION}" ] || return 1
-    while IFS= read -r line; do
-        case "${line}" in
-        Exec=*) value="${line#Exec=}" ;;
-        esac
-    done <"${UKUI_SESSION}"
+    value=$(sed -n 's/^Exec=//p' "${UKUI_SESSION}" | tail -n 1)
     value="${value%% *}"
     [ -n "${value}" ] || return 1
     case "${value}" in
@@ -128,15 +124,15 @@ session_key()
 # 并集（greeter、user），四元组复用 session_key 与诊断通道保持同一事实源。
 session_ready()
 {
-    local key="$1" svc cls typ state want
+    local key="$1" svc cls typ state
 
     IFS='|' read -r svc cls typ state <<<"${key}"
-    case "${svc}" in "${SESS_SVC}"*) ;; *) return 1 ;; esac
-    [ "${typ}" = "${SESS_TYPE}" ] || return 1
+    case "${svc}|${typ}" in
+    "${SESS_SVC}"*"|${SESS_TYPE}") ;;
+    *) return 1 ;;
+    esac
     case " ${SESS_STATES} " in *" ${state} "*) ;; *) return 1 ;; esac
-    for want in ${SESS_CLASSES}; do
-        [ "${cls}" = "${want}" ] && return 0
-    done
+    case " ${SESS_CLASSES} " in *" ${cls} "*) return 0 ;; esac
     return 1
 }
 
@@ -161,7 +157,7 @@ unit_active()
 ready_once()
 {
     unit_active "${SESS_SVC}" || return 1
-    READY_ID="$(login_session)" || return 1
+    READY_ID="$(login_session)"
     [ -n "${READY_ID}" ]
 }
 
@@ -181,9 +177,10 @@ wait_ready()
     while :; do
         ready_once && return 0
         [ "${waited}" -ge "${READY_WAIT}" ] && return 1
-        if [ "${waited}" -gt 0 ] && [ $((waited % BEAT)) -eq 0 ]; then
-            beat_out "${waited}"
-        fi
+        case "${waited}:$((waited % BEAT))" in
+        0:* | *:[1-9]*) ;;
+        *) beat_out "${waited}" ;;
+        esac
         sleep "${POLL}"
         waited=$((waited + POLL))
     done

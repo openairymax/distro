@@ -61,8 +61,8 @@ status=ok
 
 emit() {
     val=${2:-absent}
-    [ "$val" = absent ] && absent_n=$((absent_n + 1))
     case $val in
+    absent) absent_n=$((absent_n + 1)) ;;
     *' '*) val="\"${val}\"" ;;
     esac
     printf '%s %s=%s\n' "$MARK" "$1" "$val"
@@ -70,27 +70,32 @@ emit() {
 }
 
 read_kv() {
-    [ -r "$1" ] || return 1
-    val=$(sed -n "s/^$2=//p" "$1" | head -n 1 | tr -d '"')
-    [ -n "$val" ] || return 1
+    val=$(sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | tr -d '"')
+    case $val in
+    '') return 1 ;;
+    esac
     printf '%s\n' "$val"
 }
 
 have() {
-    [ -r "${ROOT}$1" ] && printf 'present' || printf 'absent'
+    if [ -r "${ROOT}$1" ]; then
+        printf 'present'
+    else
+        printf 'absent'
+    fi
 }
 
 # anaconda 把 GRUB_DISTRIBUTOR 写成延迟展开的管道表达式，取值要等
 # grub-mkconfig 求值。报告不 eval 别人的配置：按同一条 sed 规则（去掉
 # " release " 及其后全部）从 /etc/system-release 推出菜单名。
 grub_brand() {
-    val=$(read_kv "${ROOT}/etc/default/grub" GRUB_DISTRIBUTOR) || {
-        printf 'absent'
-        return 0
-    }
+    val=$(read_kv "${ROOT}/etc/default/grub" GRUB_DISTRIBUTOR)
     case $val in
+    '')
+        printf 'absent'
+        ;;
     *'$('*)
-        rel=$(head -n 1 "${ROOT}/etc/system-release" 2>/dev/null) || rel=
+        rel=$(head -n 1 "${ROOT}/etc/system-release" 2>/dev/null)
         case $rel in
         *' release '*) printf '%s' "${rel%% release*}" ;;
         *) printf 'absent' ;;
@@ -113,18 +118,14 @@ rt_budget() {
         root=${f%/*}
         applied=0
         for s in $SLICES; do
-            v=$(cat "$root/$s/cpu.rt_runtime_us" 2>/dev/null) || v=0
+            v=$(cat "$root/$s/cpu.rt_runtime_us" 2>/dev/null)
             is_pos "$v" && applied=$((applied + 1))
         done
-        [ "$applied" -eq 0 ] && {
-            printf 'absent'
-            return 0
-        }
-        [ "$applied" -lt 4 ] && {
-            printf 'partial'
-            return 0
-        }
-        printf 'ok'
+        case $applied in
+        0) printf 'absent' ;;
+        [1-3]) printf 'partial' ;;
+        *) printf 'ok' ;;
+        esac
         return 0
     done
     printf 'absent'
@@ -146,10 +147,6 @@ outputs() {
 }
 
 net_v4() {
-    command -v ip >/dev/null 2>&1 || {
-        printf 'absent'
-        return 0
-    }
     list=$(ip -4 -o addr show scope global 2>/dev/null | awk '
         { sub(/\/.*/, "", $4); printf "%s%s=%s", (n++ ? "," : ""), $2, $4 }')
     printf '%s' "${list:-none}"
@@ -165,12 +162,9 @@ meminfo() {
 # 机器叫什么，不能说明这个内核是谁装的。
 kernel_owner() {
     local rel owner
-    rel=$(uname -r 2>/dev/null) || {
-        printf 'unowned'
-        return 0
-    }
+    rel=$(uname -r 2>/dev/null)
     owner=$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}' \
-        -f "/boot/vmlinuz-${rel}" 2>/dev/null) || owner=
+        -f "/boot/vmlinuz-${rel}" 2>/dev/null)
     printf '%s' "${owner:-unowned}"
 }
 
@@ -197,10 +191,6 @@ boot_total() {
 }
 
 net_gw() {
-    command -v ip >/dev/null 2>&1 || {
-        printf 'absent'
-        return 0
-    }
     v=$(ip -4 route show default 2>/dev/null | awk 'NR == 1 { print $3 }')
     printf '%s' "${v:-none}"
 }
@@ -213,10 +203,6 @@ net_dns() {
 }
 
 net_up() {
-    command -v ip >/dev/null 2>&1 || {
-        printf 'absent'
-        return 0
-    }
     v=$(ip -o link show up 2>/dev/null | awk 'NF { n++ } END { print n + 0 }')
     printf '%s' "${v:-0}"
 }
@@ -225,10 +211,6 @@ net_up() {
 # 验收问的是「拿到的是不是租约」而不是「有没有地址」——现场两者看起来都
 # 是有一个 IPv4，区别只在续约时会消失还是不会。
 net_src() {
-    command -v ip >/dev/null 2>&1 || {
-        printf 'absent'
-        return 0
-    }
     v=$(ip -4 -o addr show scope global 2>/dev/null | awk '
         { n++; for (i = 1; i <= NF; i++) if ($i == "dynamic") d++ }
         END {
@@ -243,12 +225,9 @@ net_src() {
 # wireless。接口名取自内核，不读 NetworkManager——网络没起来时 NM 可能
 # 尚未发现设备，而验收要回答的恰恰是「硬件在不在」。
 net_wifi() {
-    local d list=
-    for d in "${ROOT}"/sys/class/net/*/wireless; do
-        [ -d "$d" ] || continue
-        d=${d%/wireless}
-        list=${list:+$list,}${d##*/}
-    done
+    local list
+    list=$(ls -d "${ROOT}"/sys/class/net/*/wireless 2>/dev/null | awk -F/ '
+        { printf "%s%s", (n++ ? "," : ""), $(NF - 1) }')
     printf '%s' "${list:-none}"
 }
 
@@ -270,7 +249,7 @@ cmdline_word() {
 os_keys() {
     local osr=${ROOT}/usr/lib/os-release
     [ -r "$osr" ] || osr=${ROOT}/etc/os-release
-    OS_ID=$(read_kv "$osr" ID) || OS_ID=absent
+    OS_ID=$(read_kv "$osr" ID)
     emit os.id "$OS_ID"
     emit os.version "$(read_kv "$osr" VERSION_ID || printf absent)"
     emit os.pretty "$(read_kv "$osr" PRETTY_NAME || printf absent)"
@@ -279,15 +258,11 @@ os_keys() {
 # 内核配置项：取值来自装机内核自带的 /boot/config-<release>，不做推断。
 cfg() {
     local f="${ROOT}/boot/config-$(uname -r)" v
-    [ -r "$f" ] || {
-        printf 'absent'
-        return 0
-    }
-    v=$(grep -m 1 "^$1=" "$f" 2>/dev/null) || {
-        printf 'absent'
-        return 0
-    }
-    printf '%s' "${v#*=}"
+    v=$(grep -m 1 "^$1=" "$f" 2>/dev/null)
+    case $v in
+    *=*) printf '%s' "${v#*=}" ;;
+    *) printf 'absent' ;;
+    esac
 }
 
 # 抢占模型：配置里只有被选中的那一项写成 =y，其余是注释行，所以按由强到弱
@@ -296,21 +271,18 @@ cfg() {
 preempt_model() {
     local m model=
     for m in PREEMPT_RT PREEMPT PREEMPT_VOLUNTARY PREEMPT_NONE; do
-        [ "$(cfg "CONFIG_${m}")" = y ] || continue
-        model=$m
-        break
+        [ "$(cfg "CONFIG_${m}")" = y ] && {
+            model=$m
+            break
+        }
     done
-    [ -n "$model" ] || {
-        printf 'absent'
-        return 0
-    }
     # 动态抢占在运行期可切，构建期仍要选一个默认档；两个事实一起报，
     # 单写 dynamic 会丢掉「默认是哪一档」。
-    if [ "$(cfg CONFIG_PREEMPT_DYNAMIC)" = y ]; then
-        printf 'dynamic:%s' "$model"
-    else
-        printf '%s' "$model"
-    fi
+    case "$model:$(cfg CONFIG_PREEMPT_DYNAMIC)" in
+    :*) printf 'absent' ;;
+    *:y) printf 'dynamic:%s' "$model" ;;
+    *) printf '%s' "$model" ;;
+    esac
 }
 
 # 引导器归属：产品里没有名为 grub2 的包（真实包名带架构后缀，如
@@ -356,11 +328,8 @@ mod_count() {
 # 直接证据；发行包信息由 kernel.owner 给出，两者不互相替代。
 kernel_build() {
     local v
-    [ -r /proc/version ] || {
-        printf 'absent'
-        return 0
-    }
-    v=$(sed -n 's/^Linux version [^ ]* //p' /proc/version | head -n 1)
+    v=$(sed -n 's/^Linux version [^ ]* //p' /proc/version 2>/dev/null |
+        head -n 1)
     printf '%s' "${v:-absent}"
 }
 
@@ -404,11 +373,19 @@ boot_report() {
 }
 
 net_report() {
-    emit net.ipv4 "$(net_v4)"
-    emit net.src "$(net_src)"
-    emit net.gw "$(net_gw)"
-    emit net.dns "$(net_dns)"
-    emit net.link "$(net_up)"
+    if command -v ip >/dev/null 2>&1; then
+        emit net.ipv4 "$(net_v4)"
+        emit net.src "$(net_src)"
+        emit net.gw "$(net_gw)"
+        emit net.dns "$(net_dns)"
+        emit net.link "$(net_up)"
+    else
+        emit net.ipv4 absent
+        emit net.src absent
+        emit net.gw absent
+        emit net.dns "$(net_dns)"
+        emit net.link absent
+    fi
     emit net.wifi "$(net_wifi)"
 }
 
@@ -437,18 +414,14 @@ rtc_dir() {
 # 种现场故障在这里分得开，不必再去翻装机日志。
 rtc_drift() {
     local base now
-    [ -r "$1/since_epoch" ] || {
-        printf 'absent'
-        return 0
-    }
-    base=$(cat "$1/since_epoch" 2>/dev/null) || base=
+    base=$(cat "$1/since_epoch" 2>/dev/null)
     case $base in
     '' | *[!0-9]*)
         printf 'absent'
         return 0
         ;;
     esac
-    now=$(date +%s 2>/dev/null) || now=
+    now=$(date +%s 2>/dev/null)
     case $now in
     '' | *[!0-9]*)
         printf 'absent'
@@ -494,13 +467,12 @@ identity_report() {
     emit asset.bench "$bencher"
     demo=$(have /usr/lib/airymaxos/desktop/airy_demo.py)
     emit asset.demo "$demo"
-    host=$(cat "${ROOT}/etc/hostname" 2>/dev/null) || host=
+    host=$(cat "${ROOT}/etc/hostname" 2>/dev/null)
     emit host.name "${host:-absent}"
     [ "$OS_ID" = "$WANT_ID" ] || status=partial
-    for v in "$wallpaper" "$schema" "$desktop" "$recorder" "$observer" \
-        "$bencher" "$demo"; do
-        [ "$v" = present ] || status=partial
-    done
+    case "$wallpaper$schema$desktop$recorder$observer$bencher$demo" in
+    *absent*) status=partial ;;
+    esac
 }
 
 # 就绪探针是 Type=oneshot：跑成功后单元回到 inactive，is-active 永远答
@@ -508,11 +480,7 @@ identity_report() {
 # 调用，才等于「桌面链已验证过」。
 ready_state() {
     show=$(systemctl show -p ActiveState -p Result -p InvocationID \
-        airymax-desktop-ready.service 2>/dev/null) || show=
-    [ -n "$show" ] || {
-        printf 'absent'
-        return 0
-    }
+        airymax-desktop-ready.service 2>/dev/null)
     active=$(printf '%s\n' "$show" | sed -n 's/^ActiveState=//p')
     case $active in
     active | activating | reloading)
@@ -526,20 +494,27 @@ ready_state() {
     esac
     result=$(printf '%s\n' "$show" | sed -n 's/^Result=//p')
     inv=$(printf '%s\n' "$show" | sed -n 's/^InvocationID=//p')
-    [ -n "$inv" ] && [ "$result" = success ] || {
-        printf 'absent'
+    case "$result:$inv" in
+    success:?*)
+        printf 'ready'
         return 0
-    }
-    printf 'ready'
+        ;;
+    esac
+    printf 'absent'
 }
 
 run_report() {
     emit kernel.release "$(uname -r 2>/dev/null || printf absent)"
     emit kernel.owner "$(kernel_owner)"
-    sess=${XDG_SESSION_TYPE:-}
-    [ -n "$sess" ] || {
-        [ -n "${DISPLAY:-}" ] && sess=x11 || sess=absent
-    }
+    case ${XDG_SESSION_TYPE:-} in
+    '')
+        case ${DISPLAY:-} in
+        '') sess=absent ;;
+        *) sess=x11 ;;
+        esac
+        ;;
+    *) sess=${XDG_SESSION_TYPE:-} ;;
+    esac
     emit session.type "$sess"
     emit session.display "${DISPLAY:-absent}"
     emit display.outputs "$(outputs)"
@@ -553,9 +528,8 @@ run_report() {
     emit cpu.count "$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf absent)"
     emit root.used "$(df -P / 2>/dev/null | awk 'NR == 2 { print $5 }')"
     net_report
-    [ "$failed" = 0 ] || status=partial
-    case $ready in
-    ready | active | activating) ;;
+    case "$failed:$ready" in
+    0:ready | 0:active | 0:activating) ;;
     *) status=partial ;;
     esac
 }

@@ -50,6 +50,21 @@ def _run(argv: list[str]) -> tuple[int, str]:
     return proc.returncode, proc.stdout
 
 
+def _d(value: Any) -> Any:
+    """取值缺失或为空时统一回落到短横。"""
+    return value or "-"
+
+
+def _is_dict(obj: Any) -> bool:
+    """只接受 JSON 对象形态的条目。"""
+    return isinstance(obj, dict)
+
+
+def _rc(ok: bool) -> int:
+    """把布尔结论换成命令退出码。"""
+    return 0 if ok else 1
+
+
 def _load(text: str) -> dict[str, Any] | None:
     """解析生产者输出；不是 JSON 对象时返回 None。"""
     try:
@@ -62,28 +77,25 @@ def _load(text: str) -> dict[str, Any] | None:
 def _parts(topo: dict[str, Any]) -> list[dict[str, Any]]:
     """摊平所有磁盘下的分区对象；缺项或类型不符一律当空。"""
     rows: list[dict[str, Any]] = []
-    for disk in topo.get("disks") or ():
-        if not isinstance(disk, dict):
-            continue
-        rows.extend(part for part in disk.get("parts") or ()
-                    if isinstance(part, dict))
+    for disk in filter(_is_dict, topo.get("disks") or ()):
+        rows.extend(filter(_is_dict, disk.get("parts") or ()))
     return rows
 
 
 def _inst(topo: dict[str, Any]) -> None:
     """打印安装期记录；字段缺失一律打短横，不用默认值猜测。"""
     inst = topo.get("install")
-    inst = inst if isinstance(inst, dict) else {}
-    print(f"{MARK} disk install={inst.get('verdict') or '-'} "
-          f"layout={inst.get('layout') or '-'} "
-          f"disk={inst.get('disk') or '-'}")
+    inst = inst if _is_dict(inst) else {}
+    print(f"{MARK} disk install={_d(inst.get('verdict'))} "
+          f"layout={_d(inst.get('layout'))} "
+          f"disk={_d(inst.get('disk'))}")
 
 
 def _part(part: dict[str, Any]) -> None:
     """打印一个分区的角色与挂载点。"""
-    print(f"{MARK} disk part {part.get('name') or '-'} "
-          f"role={part.get('role') or '-'} "
-          f"mount={part.get('mount') or '-'}")
+    print(f"{MARK} disk part {_d(part.get('name'))} "
+          f"role={_d(part.get('role'))} "
+          f"mount={_d(part.get('mount'))}")
 
 
 def _disk() -> bool:
@@ -120,10 +132,10 @@ def _net() -> bool:
     if code != 0 or not fields:
         print(f"{MARK} net=absent")
         return False
-    print(f"{MARK} net ipv4={fields.get('net.ipv4') or '-'} "
-          f"src={fields.get('net.src') or '-'} "
-          f"gw={fields.get('net.gw') or '-'} "
-          f"dns={fields.get('net.dns') or '-'}")
+    print(f"{MARK} net ipv4={_d(fields.get('net.ipv4'))} "
+          f"src={_d(fields.get('net.src'))} "
+          f"gw={_d(fields.get('net.gw'))} "
+          f"dns={_d(fields.get('net.dns'))}")
     return True
 
 
@@ -134,10 +146,10 @@ def _model() -> bool:
     if code not in MODEL_OK or entry is None:
         print(f"{MARK} model state=absent")
         return False
-    digest = str(entry.get("digest") or "-")
-    print(f"{MARK} model state={entry.get('state') or '-'} "
-          f"backend={entry.get('backend') or '-'} "
-          f"reason={entry.get('reason') or '-'} digest={digest[:12]}")
+    digest = str(_d(entry.get("digest")))
+    print(f"{MARK} model state={_d(entry.get('state'))} "
+          f"backend={_d(entry.get('backend'))} "
+          f"reason={_d(entry.get('reason'))} digest={digest[:12]}")
     return code == 0
 
 
@@ -151,7 +163,7 @@ def selfcheck() -> int:
         if found is None:
             state = "degraded"
     print(f"{MARK} status={state}")
-    return 0 if state == "ok" else 1
+    return _rc(state == "ok")
 
 
 def main() -> int:
@@ -167,7 +179,7 @@ def main() -> int:
     rows = (_disk(), _net(), _model())
     good = all(rows)
     print(f"{MARK} status={'ok' if good else 'degraded'}")
-    return 0 if good else 1
+    return _rc(good)
 
 
 if __name__ == "__main__":

@@ -31,11 +31,19 @@ import re
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import filterfalse
 from pathlib import Path
 
-from lint_common import Issue, dump, report
+from lint_common import Issue, dump, emit_if, or_else, report
 
 DIRECTIVE = re.compile(r"^(enable|disable|ignore)(?:\s+(.*))?$")
+SKIP = re.compile(r"^\s*(?:#|$)")
+INSTALL = re.compile(
+    r"(?m)^[ \t\r]*\[Install\][ \t\r]*$\n"
+    r"(?:[ \t\r]*(?:#[^\n]*)?\n)*"
+    r"(?![ \t\r]*(?:#|$))(?![ \t\r]*\[[^\n]*\][ \t\r]*$)"
+    r"[^\n]*(?:\n|$)"
+    r"(?:(?![ \t\r]*\[[^\n]*\][ \t\r]*$)[^\n]*(?:\n|$))*")
 # .path 与其余类型同等对待：只要带 [Install] 就属于「会被 preset-all 拉起」
 # 的集合，必须被显式 disable 覆盖（P003），拼写漂移同样由 P005 判定。
 TYPES = (".service", ".target", ".timer", ".path")
@@ -58,23 +66,16 @@ def sort_key(issue: Issue) -> tuple[int, str]:
 
 
 def has_install(text: str) -> bool:
-    sect = ""
-    for raw in text.splitlines():
-        line = raw.strip()
-        if line.startswith("[") and line.endswith("]"):
-            sect = line
-        elif sect == "[Install]" and line and not line.startswith("#"):
-            return True
-    return False
+    return INSTALL.search(text) is not None
 
 
 def read_units(path: Path) -> dict[str, bool]:
-    units: dict[str, bool] = {}
-    for item in sorted(path.iterdir()):
-        if item.suffix in TYPES and item.is_file():
-            units[item.name] = has_install(
-                item.read_text(encoding="utf-8"))
-    return units
+    return {item.name: has_install(item.read_text(encoding="utf-8"))
+            for item in filter(unit_file, sorted(path.iterdir()))}
+
+
+def unit_file(item: Path) -> bool:
+    return item.is_file() and item.suffix in TYPES
 
 
 def parse(text: str) -> tuple[list[Rule], list[Issue]]:
@@ -82,54 +83,65 @@ def parse(text: str) -> tuple[list[Rule], list[Issue]]:
     issues: list[Issue] = []
     for num, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if SKIP.match(line):
             continue
-        hit = DIRECTIVE.match(line)
-        if not hit:
-            issues.append(Issue("P002", num, f"invalid directive: {line}"))
-            continue
-        body = (hit.group(2) or "").strip()
-        if not body:
-            issues.append(Issue("P002", num, f"empty pattern: {line}"))
-            continue
-        for pattern in body.split():
-            rules.append(Rule(num, hit.group(1), pattern))
+        parse_line(num, line, rules, issues)
     return rules, issues
 
 
+def parse_line(num: int, line: str, rules: list[Rule],
+               issues: list[Issue]) -> None:
+    hit = DIRECTIVE.match(line)
+    if not hit:
+        issues.append(Issue("P002", num, f"invalid directive: {line}"))
+        return
+    body = or_else(hit.group(2), "").strip()
+    if not body:
+        issues.append(Issue("P002", num, f"empty pattern: {line}"))
+        return
+    rules.extend(Rule(num, hit.group(1), pattern)
+                 for pattern in body.split())
+
+
+def is_off(rule: Rule) -> bool:
+    return rule.action == "disable"
+
+
+def is_blanket_rule(rule: Rule) -> bool:
+    return is_off(rule) and rule.pattern == "*"
+
+
 def is_blanket(rules: list[Rule]) -> bool:
-    return (len(rules) == 1 and rules[0].action == "disable"
-            and rules[0].pattern == "*")
+    return len(rules) == 1 and is_blanket_rule(rules[0])
 
 
 def has_blanket(rules: list[Rule]) -> bool:
-    return any(rule.action == "disable" and rule.pattern == "*"
-               for rule in rules)
+    return any(map(is_blanket_rule, rules))
 
 
 def hit_units(rule: Rule, units: Mapping[str, bool]) -> list[str]:
-    return [name for name in units if fnmatch.fnmatchcase(name, rule.pattern)]
+    return fnmatch.filter(units, rule.pattern)
 
 
 def _off_rules(rules: list[Rule]) -> list[Rule]:
-    return [rule for rule in rules if rule.action == "disable"]
+    return list(filter(is_off, rules))
+
+
+def matched(rules: list[Rule], name: str) -> bool:
+    return any(fnmatch.fnmatchcase(name, rule.pattern) for rule in rules)
 
 
 def check_cover(rules: list[Rule], units: Mapping[str, bool],
                 issues: list[Issue]) -> None:
     off = _off_rules(rules)
-    for name in sorted(units):
-        if not units[name]:
-            continue
-        if not any(fnmatch.fnmatchcase(name, rule.pattern) for rule in off):
-            issues.append(Issue("P003", 1, f"unit not pinned off: {name}"))
+    for name in filter(units.get, sorted(units)):
+        emit_if(issues, not matched(off, name), "P003", 1,
+                f"unit not pinned off: {name}")
 
 
 def check_deny(rules: list[Rule], units: Mapping[str, bool],
                issues: list[Issue]) -> None:
-    for rule in rules:
-        if rule.action == "disable":
-            continue
+    for rule in filterfalse(is_off, rules):
         for name in hit_units(rule, units):
             issues.append(Issue("P004", rule.line,
                                 f"{rule.action} hits own unit: {name}"))
@@ -138,9 +150,8 @@ def check_deny(rules: list[Rule], units: Mapping[str, bool],
 def check_stale(rules: list[Rule], units: Mapping[str, bool],
                 issues: list[Issue]) -> None:
     for rule in rules:
-        if not hit_units(rule, units):
-            issues.append(Issue("P005", rule.line,
-                                f"pattern matches no unit: {rule.pattern}"))
+        emit_if(issues, not hit_units(rule, units), "P005", rule.line,
+                f"pattern matches no unit: {rule.pattern}")
 
 
 def check_units(rules: list[Rule], units: Mapping[str, bool],
@@ -152,51 +163,61 @@ def check_units(rules: list[Rule], units: Mapping[str, bool],
     check_stale(rules, units, issues)
 
 
+def wild_presets(items: list[tuple[Path, list[Rule]]]
+                 ) -> list[tuple[Path, list[Rule]]]:
+    return [item for item in items if has_blanket(item[1])]
+
+
+def last_name(items: list[tuple[Path, list[Rule]]]) -> str:
+    return max(path.name for path, _ in items)
+
+
+def blanket_issues(path: Path, rules: list[Rule], last: str) -> list[Issue]:
+    issues: list[Issue] = []
+    emit_if(issues, not is_blanket(rules), "P007", 1,
+            f"blanket preset holds extra rules: {path.name}")
+    emit_if(issues, path.name != last, "P008", 1,
+            f"blanket preset must sort last: {path.name} < {last}")
+    return issues
+
+
 def check_policy(items: list[tuple[Path, list[Rule]]]) -> list[Issue]:
-    wild = [(path, rules) for path, rules in items if has_blanket(rules)]
+    wild = wild_presets(items)
     if len(wild) != 1:
         return [Issue("P007", 1,
                       f"expect exactly one '{BLANKET}' preset, "
                       f"got {len(wild)}")]
     path, rules = wild[0]
-    issues: list[Issue] = []
-    if not is_blanket(rules):
-        issues.append(Issue("P007", 1,
-                            f"blanket preset holds extra rules: {path.name}"))
-    last = max(item.name for item, _ in items)
-    if path.name != last:
-        issues.append(Issue("P008", 1,
-                            f"blanket preset must sort last: "
-                            f"{path.name} < {last}"))
-    return issues
+    return blanket_issues(path, rules, last_name(items))
 
 
 def _eol_issues(raw: bytes, issues: list[Issue]) -> None:
-    if b"\r\n" in raw:
-        issues.append(Issue("P006", 1, "CRLF line ending"))
-    if b"\t" in raw:
-        issues.append(Issue("P006", 1, "tab character"))
+    emit_if(issues, b"\r\n" in raw, "P006", 1, "CRLF line ending")
+    emit_if(issues, b"\t" in raw, "P006", 1, "tab character")
 
 
 def _end_issues(raw: bytes, issues: list[Issue]) -> None:
-    if raw and not raw.endswith(b"\n"):
-        issues.append(Issue("P006", 1, "missing final newline"))
-    if raw.endswith(b"\n\n"):
-        issues.append(Issue("P006", 1, "trailing blank line"))
+    emit_if(issues, raw and not raw.endswith(b"\n"), "P006", 1,
+            "missing final newline")
+    emit_if(issues, raw.endswith(b"\n\n"), "P006", 1, "trailing blank line")
 
 
 def _ws_issues(text: str, issues: list[Issue]) -> None:
     for num, line in enumerate(text.splitlines(), 1):
-        if line != line.rstrip():
-            issues.append(Issue("P006", num, "trailing whitespace"))
+        emit_if(issues, line != line.rstrip(), "P006", num,
+                "trailing whitespace")
 
 
 def check_text(raw: bytes, mode: int, issues: list[Issue]) -> None:
     _eol_issues(raw, issues)
     _end_issues(raw, issues)
     _ws_issues(raw.decode("utf-8"), issues)
-    if mode & 0o777 != 0o644:
-        issues.append(Issue("P006", 1, f"mode {mode & 0o777:04o} != 0644"))
+    check_mode(mode, issues)
+
+
+def check_mode(mode: int, issues: list[Issue]) -> None:
+    emit_if(issues, mode & 0o777 != 0o644, "P006", 1,
+            f"mode {mode & 0o777:04o} != 0644")
 
 
 def scan(preset: Path, units: Mapping[str, bool]) -> tuple[
@@ -256,23 +277,37 @@ def lint_dir(pdir: Path, units_dir: Path) -> list[tuple[Path, list[Issue]]]:
     return _attach_extra(out, extra, _anchor(items, pdir))
 
 
-def main(argv: list[str]) -> int:
-    pdir = Path(argv[1]) if len(argv) > 1 else DIR
-    units = Path(argv[2]) if len(argv) > 2 else UNITS
+def arg_path(argv: list[str], idx: int, default: Path) -> Path:
+    return Path(argv[idx]) if len(argv) > idx else default
+
+
+def dirs_ok(pdir: Path, units: Path) -> bool:
     for label, path in (("preset directory", pdir),
                         ("unit directory", units)):
         if not path.is_dir():
             print(f"preset_lint: missing {label}: {path}", file=sys.stderr)
-            return 2
+            return False
+    return True
+
+
+def dump_all(results: list[tuple[Path, list[Issue]]]) -> int:
+    total = 0
+    for preset, issues in results:
+        total += dump(preset, issues)
+    return total
+
+
+def main(argv: list[str]) -> int:
+    pdir = arg_path(argv, 1, DIR)
+    units = arg_path(argv, 2, UNITS)
+    if not dirs_ok(pdir, units):
+        return 2
     try:
         results = lint_dir(pdir, units)
     except OSError as err:
         print(f"preset_lint: {err}", file=sys.stderr)
         return 2
-    total = 0
-    for preset, issues in results:
-        total += dump(preset, issues)
-    return report("preset_lint", total)
+    return report("preset_lint", dump_all(results))
 
 
 if __name__ == "__main__":

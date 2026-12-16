@@ -94,7 +94,10 @@ need_ffmpeg() {
 
 # 当前连接显示器的模式：xrandr 里 "1920x1080+0+0" 这类字段就是活动模式。
 screen_size() {
-    command -v xrandr >/dev/null 2>&1 || return 1
+    command -v xrandr >/dev/null 2>&1 || {
+        printf 'absent'
+        return 1
+    }
     xrandr --query 2>/dev/null | awk '
         / connected/ {
             for (i = 1; i <= NF; i++)
@@ -109,8 +112,10 @@ screen_size() {
 # monitor 源的名字恒为 <sink>.monitor；sink 名随硬件变化，不能写死。
 audio_sink() {
     command -v pactl >/dev/null 2>&1 || return 1
-    sink=$(pactl get-default-sink 2>/dev/null) || return 1
-    [ -n "$sink" ] || return 1
+    sink=$(pactl get-default-sink 2>/dev/null)
+    case $sink in
+    '') return 1 ;;
+    esac
     pactl list short sources 2>/dev/null |
         awk -v want="${sink}.monitor" '$2 == want { print $2; exit }'
 }
@@ -135,17 +140,16 @@ check_report() {
     if airy_sess_env; then
         say "check session=${DISPLAY}"
         say "check xauthority=${XAUTHORITY}"
-        size=$(screen_size) || size=absent
+        size=$(screen_size)
         say "check display=${size}"
         [ "$size" != absent ] || status=degraded
     else
         say 'check session=absent'
         status=degraded
     fi
-    src=$(audio_sink) || src=none
-    say "check audio=${src}"
-    if command -v script >/dev/null 2>&1 &&
-        command -v scriptreplay >/dev/null 2>&1; then
+    src=$(audio_sink)
+    say "check audio=${src:-none}"
+    if type script scriptreplay >/dev/null 2>&1; then
         say 'check tty=present'
     else
         say 'check tty=absent'
@@ -157,14 +161,13 @@ check_report() {
 # 进度文件是行的集合，每次只取最后一次出现的键：ffmpeg 追加写，末尾最新。
 tick() {
     us=$(sed -n 's/^out_time_us=//p' "$prog" 2>/dev/null | tail -n 1)
-    [ -n "$us" ] ||
+    if [ -z "$us" ]; then
         us=$(sed -n 's/^out_time_ms=//p' "$prog" 2>/dev/null | tail -n 1)
-    [ -n "$us" ] || us=0
+    fi
     frames=$(sed -n 's/^frame=//p' "$prog" 2>/dev/null | tail -n 1)
-    [ -n "$frames" ] || frames=0
     sz=$(sed -n 's/^total_size=//p' "$prog" 2>/dev/null | tail -n 1)
-    [ -n "$sz" ] || sz=0
-    say "progress elapsed=$((us / 1000000))s frames=${frames} size=${sz}"
+    say "progress elapsed=$(( ${us:-0} / 1000000 ))s" \
+        "frames=${frames:-0} size=${sz:-0}"
 }
 
 abort() {
@@ -228,13 +231,11 @@ record_tty() {
     # 「-t 无参 + 一个位置参数」，直接报 unexpected number of arguments。
     script -q -e --log-timing "${OUT}.timing" --log-out "$OUT" -c "$TTYCMD"
     rc=$?
-    bytes=0
-    [ -f "$OUT" ] && bytes=$(wc -c <"$OUT")
+    bytes=$(cat "$OUT" 2>/dev/null | wc -c)
     sum=$(sha256sum "$OUT" 2>/dev/null | cut -d' ' -f1)
-    [ -n "$sum" ] || sum=absent
     tsum=$(sha256sum "${OUT}.timing" 2>/dev/null | cut -d' ' -f1)
     say "stop mode=tty path=${OUT} timing=${OUT}.timing bytes=${bytes}" \
-        "sha256=${sum} tsha256=${tsum:-absent} rc=${rc}"
+        "sha256=${sum:-absent} tsha256=${tsum:-absent} rc=${rc}"
     say "replay scriptreplay ${OUT}.timing ${OUT}"
     [ "$rc" -eq 0 ] || fail "recorded-rc=${rc}"
 }
@@ -243,13 +244,15 @@ record_tty() {
 # 失败。三态写在同一个函数里，调用点不必再复述一遍优先级。
 pick_sink() {
     sink=
-    if [ "$AUDIO" = off ]; then
-        return 0
-    fi
-    sink=$(audio_sink) || sink=
-    if [ "$AUDIO" = forced ] && [ -z "$sink" ]; then
+    case $AUDIO in
+    off) return 0 ;;
+    esac
+    sink=$(audio_sink)
+    case "$AUDIO:${sink:+set}" in
+    forced:)
         fail no-audio-source
-    fi
+        ;;
+    esac
 }
 
 # 画面录制的前置：会话、采集尺寸、音频源与默认输出名。任一项不成立即
@@ -270,14 +273,18 @@ main() {
     . "$LIB"
     # 自检不预先要求 ffmpeg：缺它正是要报告出来的结论（status=degraded），
     # 在进入报告前就退出会让调用方拿不到任何一行证据。
-    if [ "$CHECK" -eq 1 ]; then
+    case "$CHECK:$MODE" in
+    1:*)
         check_report
-    elif [ "$MODE" = tty ]; then
+        ;;
+    *:tty)
         record_tty
-    else
+        ;;
+    *)
         setup_screen
         record
-    fi
+        ;;
+    esac
 }
 
 while [ $# -gt 0 ]; do

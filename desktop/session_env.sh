@@ -37,14 +37,14 @@ airy_proc_env() {
 airy_sess_id() {
     for sid in $(loginctl list-sessions --no-legend 2>/dev/null |
         awk '$1 ~ /^[0-9]+$/ { print $1 }'); do
-        [ "$(loginctl show-session "$sid" -p Type --value 2>/dev/null)" = x11 ] ||
-            continue
+        case "$(loginctl show-session "$sid" -p Type --value 2>/dev/null)" in
+        x11) ;;
+        *) continue ;;
+        esac
         disp=$(loginctl show-session "$sid" -p Display --value 2>/dev/null)
-        [ -n "$disp" ] || continue
         leader=$(loginctl show-session "$sid" -p Leader --value 2>/dev/null)
-        [ -n "$leader" ] || continue
         auth=$(airy_proc_env "$leader" XAUTHORITY)
-        [ -n "$auth" ] && [ -r "$auth" ] || continue
+        [ -n "$disp" -a -n "$leader" -a -n "$auth" -a -r "$auth" ] || continue
         airy_display=$disp
         airy_xauthority=$auth
         return 0

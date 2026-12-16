@@ -83,12 +83,10 @@ airy_cf_write()
 # 两处口径必须一致）。
 airy_cf_has()
 {
-    for cf_ext in psfu.gz psf.gz psfu psf; do
-        if [ -f "${airy_cf_dir}/${airy_cf_font}.${cf_ext}" ]; then
-            return 0
-        fi
-    done
-    return 1
+    [ -f "${airy_cf_dir}/${airy_cf_font}.psfu.gz" -o \
+        -f "${airy_cf_dir}/${airy_cf_font}.psf.gz" -o \
+        -f "${airy_cf_dir}/${airy_cf_font}.psfu" -o \
+        -f "${airy_cf_dir}/${airy_cf_font}.psf" ]
 }
 
 airy_cf_apply()
@@ -97,7 +95,7 @@ airy_cf_apply()
         airy_cf_note "skip font=${airy_cf_font} reason=absent dir=${airy_cf_dir}"
         return 0
     fi
-    cf_cur=$(airy_cf_cur) || cf_cur=
+    cf_cur=$(airy_cf_cur)
     if [ "${cf_cur}" = "${airy_cf_font}" ]; then
         airy_cf_note "ok font=${airy_cf_font} state=already"
         return 0

@@ -24,32 +24,40 @@ def _put(dat, sect, empty):
     return dat[sect]
 
 
+def _item(dat, sect, body):
+    """处理 `- ` 列表项；映射项返回新的 cur，标量项返回 None。"""
+    item = body[2:].strip()
+    key, sep, val = item.partition(":")
+    if not sep:
+        _put(dat, sect, []).append(item)
+        return None
+    cur = {key.strip(): val.strip()}
+    _put(dat, sect, []).append(cur)
+    return cur
+
+
+def _set(dat, sect, cur, key, val):
+    """缩进键值写进当前记录；没有当前记录时写顶层映射。"""
+    target = cur if cur is not None else _put(dat, sect, {})
+    target[key] = val
+
+
+_CONTENT = lambda line: line.strip()[:1] not in ("", "#")
+
+
 def load(path):
     """解析台账，返回 {顶层键: 字符串 | 字典 | 列表}。"""
     dat, sect, cur = {}, "", None
-    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    for raw in filter(_CONTENT, map(str.rstrip, lines)):
         line = raw.rstrip()
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if not line.startswith(" "):
-            key, _, val = line.partition(":")
+        body = line.strip()
+        key, _, val = line.partition(":")
+        if line[:1] != " ":
             sect, cur = key.strip(), None
             dat[sect] = val.strip()
-            continue
-        body = line.strip()
-        if body.startswith("- "):
-            cur = None
-            item = body[2:].strip()
-            key, sep, val = item.partition(":")
-            if sep:
-                cur = {key.strip(): val.strip()}
-                _put(dat, sect, []).append(cur)
-            else:
-                _put(dat, sect, []).append(item)
-            continue
-        key, _, val = body.partition(":")
-        if cur is not None:
-            cur[key.strip()] = val.strip()
+        elif body.startswith("- "):
+            cur = _item(dat, sect, body)
         else:
-            _put(dat, sect, {})[key.strip()] = val.strip()
+            _set(dat, sect, cur, key.strip(), val.strip())
     return dat

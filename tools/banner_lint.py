@@ -41,7 +41,7 @@ import re
 import sys
 from pathlib import Path
 
-from lint_common import Issue
+from lint_common import Issue, emit_all, emit_if
 
 ROOT = Path(__file__).resolve().parent.parent
 OS_REL = ROOT / "release" / "os-release"
@@ -52,45 +52,74 @@ SUFFIX = (".py", ".sh", ".spec")
 # 示例注释，把「文档里提到的版本」当成声明值。
 DEPTH = 80
 
-AUTHOR = re.compile(r"^# Author: ")
-VERSION = re.compile(r"^# Version: (\S+)$")
+AUTHOR = re.compile(r"^# Author: ", re.M)
+VERSION = re.compile(r"^# Version: (\S+)$", re.M)
+VER_LINE = re.compile(r"^VERSION_ID=(.*)$", re.M)
 
 
 def rel_ver(path: Path) -> str:
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if raw.startswith("VERSION_ID="):
-            return raw.split("=", 1)[1].strip().strip('"')
-    raise ValueError(f"{path}: VERSION_ID absent")
+    hit = VER_LINE.search(path.read_text(encoding="utf-8"))
+    if not hit:
+        raise ValueError(f"{path}: VERSION_ID absent")
+    return hit.group(1).strip().strip('"')
 
 
 def banner(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8", errors="replace").splitlines()
 
 
+def line_of(text: str, hit: re.Match | None) -> int:
+    """匹配起点所在行号；无匹配记 0，对应「横幅不存在」。"""
+    return text.count("\n", 0, hit.start()) + 1 if hit else 0
+
+
+def ver_rows(text: str) -> list[tuple[int, str]]:
+    """收集所有横幅版本声明 → (行号, 版本值)，保持出现顺序。"""
+    return [(line_of(text, hit), hit.group(1))
+            for hit in VERSION.finditer(text)]
+
+
 def judge(want: str, lines: list[str]) -> list[Issue]:
     # 截断在判定这一侧做，不在读文件那一侧：深度约束是判定规则的一部分，
     # 放在 judge 里才能被单测直接覆盖。
-    lines = lines[:DEPTH]
+    text = "\n".join(lines[:DEPTH])
     found: list[Issue] = []
-    author = next((i for i, l in enumerate(lines, 1) if AUTHOR.match(l)), 0)
-    versions = [(i, VERSION.match(l).group(1))
-                for i, l in enumerate(lines, 1) if VERSION.match(l)]
-    if author and not versions:
-        found.append(Issue("B001", author, "banner without '# Version:'"))
-    found += [Issue("B002", i, f"banner version {got} != {want}")
-              for i, got in versions if got != want]
+    author = line_of(text, AUTHOR.search(text))
+    versions = ver_rows(text)
+    emit_all(found, [
+        (bool(author) and not versions, "B001", author,
+         "banner without '# Version:'"),
+    ])
+    for num, got in versions:
+        emit_if(found, got != want, "B002", num,
+                f"banner version {got} != {want}")
     return found
+
+
+def is_source(path: Path) -> bool:
+    """源码扫描只收仓库自有源码后缀，跳过夹具与二进制。"""
+    return path.is_file() and path.suffix in SUFFIX
+
+
+def scan_tree(base: Path) -> list[Path]:
+    """递归收集单个源码目录下的全部源文件。"""
+    return [p for p in sorted(base.rglob("*")) if is_source(p)]
 
 
 def sources() -> list[Path]:
     files: list[Path] = []
     for name in SCAN:
         base = ROOT / name
-        if not base.is_dir():
-            continue
-        files += [p for p in sorted(base.rglob("*"))
-                  if p.is_file() and p.suffix in SUFFIX]
+        if base.is_dir():
+            files += scan_tree(base)
     return files
+
+
+def show(path: Path, issues: list[Issue]) -> int:
+    """按统一 path:line 格式打印一条文件的全部问题并返回条数。"""
+    for issue in issues:
+        print(f"{path}:{issue.line}: {issue.code} {issue.msg}")
+    return len(issues)
 
 
 def main() -> int:
@@ -100,11 +129,7 @@ def main() -> int:
         print(exc, file=sys.stderr)
         return 2
     files = sources()
-    total = 0
-    for path in files:
-        for issue in judge(want, banner(path)):
-            print(f"{path}:{issue.line}: {issue.code} {issue.msg}")
-            total += 1
+    total = sum(show(path, judge(want, banner(path))) for path in files)
     print(f"banner: {len(files)} file(s), {total} issue(s)")
     return 1 if total else 0
 

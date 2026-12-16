@@ -44,32 +44,39 @@ CHUNK = 1 << 16
 # 排序退回书写顺序——探测静默失效，日志里只看到「速率低于下限」。
 HREF = re.compile(r'href="([^"]*primary\.xml\.(?:gz|zst))"')
 USAGE = "usage: mirror_probe.py [--timeout S] [--floor KIB] ROOT..."
+DOC = __doc__ or USAGE
+OPT_NAMES = ("--timeout", "--floor", "--span")
+HELP_NAMES = ("-h", "--help")
+
+
+def repo_url(base, rel):
+    """拼出镜像根下的仓库路径。"""
+    return "%s/%s/%s" % (base, REPO, rel)
+
+
+def fetch_repomd(url, timeout):
+    """读取 repomd.xml 正文；任何失败都只表示没有样本。"""
+    try:
+        req = urllib.request.Request(url, headers=UA)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", "replace")
+    except Exception:                            # noqa: BLE001 - 失败只表示没有样本
+        return ""
 
 
 def meta_of(root, timeout):
     """返回该根主索引的地址；取不到 repomd 时返回空串。"""
     base = root.rstrip("/")
-    url = "%s/%s/repodata/repomd.xml" % (base, REPO)
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=UA),
-                                    timeout=timeout) as resp:
-            body = resp.read().decode("utf-8", "replace")
-    except Exception:                            # noqa: BLE001 - 失败只表示没有样本
-        return ""
+    body = fetch_repomd(repo_url(base, "repodata/repomd.xml"), timeout)
     found = HREF.search(body)
     if not found:
         return ""
-    return "%s/%s/%s" % (base, REPO, found.group(1))
+    return repo_url(base, found.group(1))
 
 
-def sample(root, timeout, span):
-    """读最多 span 字节或 timeout 秒，返回 (速率 KiB/s, 字节数, 失败原因)。"""
-    url = meta_of(root, timeout)
-    if not url:
-        return 0, 0, "repomd"
-    req = urllib.request.Request(url, headers={
-        "Range": "bytes=0-%d" % (span - 1), **UA})
-    start, got, why = time.monotonic(), 0, ""
+def fetch_span(req, timeout, span, start):
+    """在限定字节与时间内读响应，返回 (已读字节, 失败原因)。"""
+    got = 0
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             while got < span:
@@ -80,7 +87,19 @@ def sample(root, timeout, span):
                 if time.monotonic() - start >= timeout:
                     break
     except Exception as exc:                     # noqa: BLE001 - 任何失败都只是样本缺失
-        why = type(exc).__name__
+        return got, type(exc).__name__
+    return got, ""
+
+
+def sample(root, timeout, span):
+    """读最多 span 字节或 timeout 秒，返回 (速率 KiB/s, 字节数, 失败原因)。"""
+    url = meta_of(root, timeout)
+    if not url:
+        return 0, 0, "repomd"
+    req = urllib.request.Request(url, headers={
+        "Range": "bytes=0-%d" % (span - 1), **UA})
+    start = time.monotonic()
+    got, why = fetch_span(req, timeout, span, start)
     spent = max(time.monotonic() - start, 0.001)
     return int(got / 1024 / spent), got, why
 
@@ -98,17 +117,31 @@ class BadHelp(Exception):
     """请求帮助：打印用法并正常退出。"""
 
 
+def guard_arg(ok, msg):
+    """参数校验失败时以 BadArg 退出。"""
+    if not ok:
+        raise BadArg(msg)
+
+
+def help_guard(arg):
+    """遇到 -h/--help 立即转入帮助分支。"""
+    if arg in HELP_NAMES:
+        raise BadHelp()
+
+
+def num_of(name, raw):
+    """按选项语义把字符串转成浮点或整数。"""
+    try:
+        return float(raw) if name == "--timeout" else int(raw)
+    except ValueError:
+        raise BadArg("参数不是数字: %s" % name) from None
+
+
 def take_opt(argv, i):
     """取一个带值选项 → (名字, 数值, 下一个下标)；缺值或非数字抛 BadArg。"""
     name = argv[i]
-    if i + 1 >= len(argv):
-        raise BadArg("缺少参数值: %s" % name)
-    raw = argv[i + 1]
-    try:
-        value = float(raw) if name == "--timeout" else int(raw)
-    except ValueError:
-        raise BadArg("参数不是数字: %s" % name) from None
-    return name, value, i + 2
+    guard_arg(i + 1 < len(argv), "缺少参数值: %s" % name)
+    return name, num_of(name, argv[i + 1]), i + 2
 
 
 def parse(argv):
@@ -118,19 +151,21 @@ def parse(argv):
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("-h", "--help"):
-            raise BadHelp()
-        if arg in ("--timeout", "--floor", "--span"):
+        help_guard(arg)
+        if arg in OPT_NAMES:
             name, value, i = take_opt(argv, i)
             opts[name] = value
             continue
-        if arg.startswith("-"):
-            raise BadArg("未知选项: %s" % arg)
+        guard_arg(not arg.startswith("-"), "未知选项: %s" % arg)
         roots.append(arg)
         i += 1
-    if not roots:
-        raise BadArg("至少需要一个镜像根")
+    guard_arg(bool(roots), "至少需要一个镜像根")
     return opts, roots
+
+
+def why_note(why):
+    """给测速行补上可选的失败原因后缀。"""
+    return "  (%s)" % why if why else ""
 
 
 def probe(roots, timeout, span):
@@ -140,7 +175,7 @@ def probe(roots, timeout, span):
         rate, got, why = sample(root, timeout, span)
         rows.append((rate, root))
         print("%6d KiB/s  %8d B  %s%s"
-              % (rate, got, root, "  (%s)" % why if why else ""),
+              % (rate, got, root, why_note(why)),
               file=sys.stderr)
     return rows
 
@@ -149,7 +184,7 @@ def main(argv):
     try:
         opts, roots = parse(argv)
     except BadHelp:
-        print(__doc__ or USAGE)
+        print(DOC)
         return 0
     except BadArg as exc:
         print(str(exc), file=sys.stderr)

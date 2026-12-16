@@ -28,10 +28,13 @@ import re
 import sys
 from pathlib import Path
 
+from lint_common import line_head, require
+
 MARK = "# AIRYMAX-ACCEPTANCE-FIXTURE"
 PKG = "# AIRYMAX-ACCEPTANCE-PKG"
 PKG_RE = re.compile(r"[a-z0-9][a-z0-9._+-]*")
 STOP = frozenset({"reboot", "poweroff", "halt", "shutdown"})
+SECTION = frozenset({"%end", "%include"})
 DISTRO = Path(__file__).resolve().parents[1]
 EINVAL = 5
 
@@ -39,19 +42,13 @@ EINVAL = 5
 def stop_at(lines: list[str]) -> int | None:
     pos = None
     inside = False
-    for num, line in enumerate(lines):
-        text = line.strip()
-        if not text or text.startswith("#"):
-            continue
-        if text.startswith("%"):
+    for num, raw in enumerate(lines):
+        head = line_head(raw)
+        if head.startswith("%"):
             # %include 没有主体，不改变所处区块：漏掉它会让 inside 永为
             # 真，收尾命令就永远找不到。
-            inside = text.split(None, 1)[0] not in ("%end", "%include")
-            continue
-        if inside:
-            continue
-        word = text.split(None, 1)
-        if word and word[0] in STOP:
+            inside = head not in SECTION
+        elif not inside and head in STOP:
             pos = num
     return pos
 
@@ -59,20 +56,22 @@ def stop_at(lines: list[str]) -> int | None:
 def pkg_at(lines: list[str]) -> int | None:
     pos = None
     inside = False
-    for num, line in enumerate(lines):
-        text = line.strip()
-        if text.startswith("%packages"):
-            inside = True
-            pos = num + 1
-            continue
-        if not inside:
-            continue
-        if text.startswith("%"):
+    for num, raw in enumerate(lines):
+        head = line_head(raw)
+        if head.startswith("%packages"):
+            inside, pos = True, num + 1
+        elif inside and head.startswith("%"):
             inside = False
-            continue
-        if text and not text.startswith("#"):
+        elif inside and head:
             pos = num + 1
     return pos
+
+
+def check_pkg(text: str) -> str:
+    """校验一条验收包声明并返回包名，非法声明立即拒绝。"""
+    name = text[len(PKG):].strip()
+    require(bool(PKG_RE.fullmatch(name)), f"验收包名非法: {text}")
+    return name
 
 
 def pkgs(overlay: str) -> list[str]:
@@ -81,42 +80,40 @@ def pkgs(overlay: str) -> list[str]:
         text = line.strip()
         if not text.startswith(PKG):
             continue
-        name = text[len(PKG):].strip()
-        if not PKG_RE.fullmatch(name):
-            raise ValueError(f"验收包名非法: {text}")
-        names.append(name)
+        names.append(check_pkg(text))
     return names
 
 
 def check(base: str, overlay: str) -> None:
-    if MARK in base:
-        raise ValueError("基础配方已包含验收夹具")
-    if not overlay.startswith(MARK):
-        raise ValueError(f"夹具缺少幂等标记: {MARK}")
+    require(MARK not in base, "基础配方已包含验收夹具")
+    require(overlay.startswith(MARK), f"夹具缺少幂等标记: {MARK}")
 
 
 def inject(lines: list[str], names: list[str]) -> None:
     if not names:
         return
     at = pkg_at(lines)
-    if at is None:
-        raise ValueError("基础配方缺少 %packages 区块")
+    require(at is not None, "基础配方缺少 %packages 区块")
     lines[at:at] = [f"{name}\n" for name in names]
+
+
+def overlay_part(overlay: str) -> list[str]:
+    """夹具正文（去掉包声明行），并保证末行带换行。"""
+    part = [line for line in overlay.splitlines(keepends=True)
+            if not line.strip().startswith(PKG)]
+    require(bool(part), "夹具为空")
+    if not part[-1].endswith("\n"):
+        part[-1] += "\n"
+    return part
 
 
 def compose(base: str, overlay: str) -> str:
     check(base, overlay)
-    part = [line for line in overlay.splitlines(keepends=True)
-            if not line.strip().startswith(PKG)]
-    if not part:
-        raise ValueError("夹具为空")
+    part = overlay_part(overlay)
     lines = base.splitlines(keepends=True)
     inject(lines, pkgs(overlay))
     pos = stop_at(lines)
-    if pos is None:
-        raise ValueError("基础配方缺少收尾命令")
-    if not part[-1].endswith("\n"):
-        part[-1] += "\n"
+    require(pos is not None, "基础配方缺少收尾命令")
     lines[pos:pos] = part
     return "".join(lines)
 
@@ -138,15 +135,19 @@ def parse(argv: list[str]) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
+def write_result(args: argparse.Namespace) -> None:
+    """校验落点后写出派生配方，产物不得落在源码区。"""
+    require(not in_tree(args.out), f"产物不得落在源码区: {args.out}")
+    text = compose(args.base.read_text(encoding="utf-8"),
+                   args.overlay.read_text(encoding="utf-8"))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(text, encoding="utf-8")
+
+
 def main(argv: list[str]) -> int:
     args = parse(argv)
     try:
-        if in_tree(args.out):
-            raise ValueError(f"产物不得落在源码区: {args.out}")
-        text = compose(args.base.read_text(encoding="utf-8"),
-                       args.overlay.read_text(encoding="utf-8"))
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text, encoding="utf-8")
+        write_result(args)
     except (OSError, ValueError) as err:
         print(f"gen_accept_ks: {err}", file=sys.stderr)
         return EINVAL

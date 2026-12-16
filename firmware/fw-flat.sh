@@ -322,6 +322,13 @@ fw_flat_apply()
     fw_flat_save
 }
 
+# 复核失败一行一条：统一打印并累加坏行计数，调用方只管判形态。
+fk_fail()
+{
+    printf 'fail=%s name=%s target=%s\n' "$1" "$2" "$3" >&2
+    fk_bad=$(( fk_bad + 1 ))
+}
+
 fw_flat_check()
 {
     fk_bad=0
@@ -335,25 +342,19 @@ fw_flat_check()
         [ -n "${fk_name}" ] || continue
         fk_rows=$(( fk_rows + 1 ))
         if [ ! -e "${ff_origin}/${fk_rel}" ]; then
-            printf 'fail=no-target name=%s target=%s\n' \
-                "${fk_name}" "${fk_rel}" >&2
-            fk_bad=$(( fk_bad + 1 ))
+            fk_fail no-target "${fk_name}" "${fk_rel}"
             continue
         fi
         if [ -L "${ff_origin}/${fk_name}" ]; then
             if [ "$(readlink "${ff_origin}/${fk_name}")" != "${fk_rel}" ]; then
-                printf 'fail=wrong-link name=%s target=%s\n' \
-                    "${fk_name}" "${fk_rel}" >&2
-                fk_bad=$(( fk_bad + 1 ))
+                fk_fail wrong-link "${fk_name}" "${fk_rel}"
             fi
         elif [ ! -e "${ff_origin}/${fk_name}" ]; then
-            printf 'fail=no-entry name=%s target=%s\n' \
-                "${fk_name}" "${fk_rel}" >&2
-            fk_bad=$(( fk_bad + 1 ))
+            fk_fail no-entry "${fk_name}" "${fk_rel}"
         fi
     done <"${ff_list}"
     printf 'rows=%d bad=%d list=%s\n' "${fk_rows}" "${fk_bad}" "${ff_list}"
-    [ "${fk_bad}" -eq 0 ] || return "${FWFLAT_FAIL}"
+    [ "${fk_bad}" -eq 0 ]
 }
 
 # fw_flat_opt NAME VALUE —— 选项名与取值成对写入全局；未知选项返回 1。
@@ -438,11 +439,7 @@ fw_flat_main()
     fi
     fw_flat_exm
 
-    if [ "${ff_verb}" = apply ]; then
-        fw_flat_apply
-    else
-        fw_flat_check
-    fi
+    "fw_flat_${ff_verb}"
 }
 
 # 作为脚本运行时才执行；被 kickstart 段展开时 $0 是安装器的临时脚本，

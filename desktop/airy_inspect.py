@@ -58,9 +58,14 @@ def txt(path):
         return None
 
 
+def lines(text):
+    """把可能缺失的文本切成行列表；缺失按空文本处理。"""
+    return (text or "").splitlines()
+
+
 def first_of(text):
     """取首个非空行；文件缺失或全空返回 None。"""
-    for line in (text or "").splitlines():
+    for line in lines(text):
         if line.strip():
             return line.strip()
     return None
@@ -68,7 +73,7 @@ def first_of(text):
 
 def line_of(text, prefix):
     """取首行以 prefix 开头的内容，去掉前缀与空白；无匹配返回 None。"""
-    for line in (text or "").splitlines():
+    for line in lines(text):
         if line.startswith(prefix):
             return line[len(prefix):].strip()
     return None
@@ -76,7 +81,7 @@ def line_of(text, prefix):
 
 def unquote(value):
     """去掉 os-release 允许的一对单双引号。"""
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+    if len(value) >= 2 and value[0] == value[-1] in "\"'":
         return value[1:-1]
     return value
 
@@ -84,9 +89,9 @@ def unquote(value):
 def kv_of(text):
     """把 KEY=VALUE 文本解析成字典；无等号的行跳过。"""
     out = {}
-    for line in (text or "").splitlines():
+    for line in lines(text):
         key, sep, value = line.partition("=")
-        if sep and key and not key.startswith(("#", "[")):
+        if sep and key[:1] not in ("", "#", "["):
             out[key.strip()] = unquote(value.strip())
     return out
 
@@ -142,7 +147,7 @@ class Report:
 
     def put(self, key, value):
         text = "absent" if value in (None, "") else str(value)
-        if any(ch.isspace() for ch in text):
+        if any(map(str.isspace, text)):
             text = '"%s"' % text.replace('"', "'")
         print("%s %s=%s" % (self.mark, key, text))
         self.n += 1
@@ -162,11 +167,17 @@ def kver(root, live):
     return first_of(txt(root / "proc/sys/kernel/version"))
 
 
+def under(root, rel, pattern):
+    """按 release 拼出 root 下的路径；缺 release 返回 None。"""
+    return root / (pattern % rel) if rel else None
+
+
 def cfg_map(root, rel):
     """读 /boot/config-<release>；返回 (路径, 字典)，缺失时字典为空。"""
-    path = root / ("boot/config-%s" % rel) if rel else None
-    body = txt(path) if path else None
-    return path, kv_of(body)
+    path = under(root, rel, "boot/config-%s")
+    if not path:
+        return path, {}
+    return path, kv_of(txt(path))
 
 
 def ksym(root):
@@ -175,17 +186,19 @@ def ksym(root):
     body = txt(root / "proc/kallsyms")
     if body is None:
         return None
-    return sum(1 for line in body.splitlines()
-               if line.split(" ")[-1].startswith("airy_"))
+    return sum(line.split(" ")[-1].startswith("airy_")
+               for line in body.splitlines())
 
 
 def mods(root, rel):
     """已登记模块数：modules.dep 每行一个模块，空文件即无外部模块。"""
-    path = root / ("lib/modules/%s/modules.dep" % rel) if rel else None
-    body = txt(path) if path else None
+    path = under(root, rel, "lib/modules/%s/modules.dep")
+    if not path:
+        return None
+    body = txt(path)
     if body is None:
         return None
-    return sum(1 for line in body.splitlines() if line.strip())
+    return sum(map(bool, map(str.strip, body.splitlines())))
 
 
 def kimg(rep, root, rel, live):
@@ -194,7 +207,7 @@ def kimg(rep, root, rel, live):
     四项同生同灭：镜像读不到时，单独给出路径或零字节都会让现场误以为
     「镜像在但摘要取不到」，故由一个出口统一写成 absent。
     """
-    img = root / ("boot/vmlinuz-%s" % rel) if rel else None
+    img = under(root, rel, "boot/vmlinuz-%s")
     if img is None or not img.is_file():
         for key in IMG_KEYS:
             rep.put(key, None)
@@ -211,7 +224,7 @@ def kboot(rep, root, rel):
     配置项逐项打印而不是打整张表：现场核对的是「Airymax 那七项是否都在」，
     缺哪一项要能直接看出，而不是在一千行里找。
     """
-    smap = root / ("boot/System.map-%s" % rel) if rel else None
+    smap = under(root, rel, "boot/System.map-%s")
     rep.put("map.path", smap if smap is not None and smap.is_file() else None)
     path, cfg = cfg_map(root, rel)
     rep.put("config.path", path if cfg else None)
@@ -237,7 +250,7 @@ def kernel(root, live):
 
 def root_disk(root):
     """根分区的设备与文件系统：从挂载表里找挂载点为 / 的那一行。"""
-    for line in (txt(root / "proc/mounts") or "").splitlines():
+    for line in lines(txt(root / "proc/mounts")):
         cols = line.split()
         if len(cols) >= 3 and cols[1] == "/":
             return cols[0], cols[2]
@@ -246,17 +259,17 @@ def root_disk(root):
 
 def cpu_info(root):
     """CPU 型号与在线核数；型号取 model name 首条，核数取 processor 计数。"""
-    body = txt(root / "proc/cpuinfo") or ""
+    body = lines(txt(root / "proc/cpuinfo"))
     model = None
     count = 0
-    for line in body.splitlines():
+    for line in body:
         key, sep, value = line.partition(":")
         if not sep:
             continue
-        if model is None and key.strip() == "model name":
-            model = value.strip()
         if key.strip() == "processor":
             count += 1
+        elif key.strip() == "model name" and model is None:
+            model = value.strip()
     return model, count or None
 
 
@@ -306,8 +319,8 @@ def os_repo(rep, root):
     if body is None:
         rep.put("repo.sections", None)
         return
-    rep.put("repo.sections", sum(1 for line in body.splitlines()
-                                 if line.startswith("[")))
+    rep.put("repo.sections", sum(line.startswith("[")
+                                 for line in body.splitlines()))
 
 
 def os_hw(rep, root):
@@ -338,6 +351,9 @@ def os_of(root, live):
     return 0
 
 
+RUNNERS = {"airy-kernel": kernel, "airy-os": os_of}
+
+
 def main(argv):
     """按 argv[0] 的基名分派；未知入口按用法错误处理。"""
     name = os.path.basename(argv[0])
@@ -351,15 +367,13 @@ def main(argv):
         print(USAGE, end="")
         return 0
     if args:
-        if args[0] != "--root" or len(args) != 2:
+        if (args[0], len(args)) != ("--root", 2):
             print("用法错误: 只接受 [--root DIR]", file=sys.stderr)
             print(USAGE, end="", file=sys.stderr)
             return 2
         root = Path(args[1])
     live = root == Path("/")
-    if name == "airy-kernel":
-        return kernel(root, live)
-    return os_of(root, live)
+    return RUNNERS[name](root, live)
 
 
 if __name__ == "__main__":

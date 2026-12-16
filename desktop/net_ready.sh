@@ -84,10 +84,10 @@ ready()
     src=$(field "$1" net.src)
     gw=$(field "$1" net.gw)
     dns=$(field "$1" net.dns)
-    [ "${src}" = dhcp ] || return 1
-    grep -Eq "${V4}" <<<"${ipv4}" || return 1
-    grep -Eq "^${V4}$" <<<"${gw}" || return 1
-    grep -Eq "${V4}" <<<"${dns}" || return 1
+    [ "${src}" = dhcp ] &&
+        grep -Eq "${V4}" <<<"${ipv4}" &&
+        grep -Eq "^${V4}$" <<<"${gw}" &&
+        grep -Eq "${V4}" <<<"${dns}"
 }
 
 verdict()
