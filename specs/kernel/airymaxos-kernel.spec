@@ -722,6 +722,10 @@ depmod -a %{kernel_release}
 %endif
 
 %changelog
+* Wed Dec 16 2026 SPHARX <dev@spharx.com> - 0.0.5-20
+- kernel：Airy 徽章改从 io_uring SQE 命令区读取，无 SQE 或空槽零标签
+  走失败关闭，注入通道与策略求值在同一来源上闭合；发行号随发行包前进
+  到 20
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1
 - kernel：版本基线抬到 0.0.5，与发行包同源；供应商版本号的次版本随基线
   抬到 5，uname 与生成头里的版本码同批更新。发行号在新基线上从 1 重新计

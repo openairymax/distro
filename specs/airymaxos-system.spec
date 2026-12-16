@@ -1273,6 +1273,14 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Wed Dec 16 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-20
+- 内核 Airy 徽章改从 io_uring SQE 命令区读取，空槽零标签走失败关闭，
+  注入与策略求值面闭合；引导 TUI 直接写帧缓冲并以内置 CJK 位图显示中文，
+  读不到帧缓冲设备时回落 VT；
+  系统包补齐等宽 CJK 族规则、统一 Agent 工作根到 /var/lib/airy/agents、
+  验收报告以真实 548 往返作为 M1.5 硬判据；CI 套件收归主仓并修复夹具受
+  运行环境变量与命名空间策略影响而误判的问题。载荷变化需要新的 NEVRA，
+  发行号同步前进到 20。
 * Tue Dec 15 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-19
 - 内核配置断言补齐 Landlock，perf/bpftool 构建禁用 Python、Perl、
   LLVM 与 libbfd 探测以免带入目标机缺失的运行库，内核注释不再触发
