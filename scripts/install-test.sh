@@ -207,6 +207,21 @@ check_keys()
     done
 }
 
+check_req()
+{
+    [ -f "${ISO:-}" ] || die "--iso 必填且必须是存在的文件: ${ISO:-未给出}"
+    [ "${RUNS}" -ge 1 ] || die "--runs 必须大于 0"
+}
+
+# 首个 --boot-marker 顶替缺省值后，MAX_BOOT 的语义从「30s 上限」变成
+# 「未指定」：桌面腿与验收腿的墙钟包含会话初始化，不能被 30s 截断。
+check_boot()
+{
+    [ "${BOOT_MARKER_SET}" -eq 1 ] || BOOT_MARKERS=("login:")
+    [ "${MAX_BOOT_SET}" -eq 1 ] ||
+        [ "${BOOT_MARKERS[*]}" = "login:" ] || MAX_BOOT=""
+}
+
 parse_args()
 {
     while [ $# -gt 0 ]; do
@@ -238,12 +253,8 @@ parse_args()
         *) die "未知参数: $1" ;;
         esac
     done
-    [ -f "${ISO:-}" ] || die "--iso 必填且必须是存在的文件: ${ISO:-未给出}"
-    [ "${RUNS}" -ge 1 ] || die "--runs 必须大于 0"
-    # 首个 --boot-marker 顶替缺省值后，MAX_BOOT 的语义从「30s 上限」变成
-    # 「未指定」：桌面腿与验收腿的墙钟包含会话初始化，不能被 30s 截断。
-    [ "${BOOT_MARKER_SET}" -eq 1 ] || BOOT_MARKERS=("login:")
-    [ "${MAX_BOOT_SET}" -eq 1 ] || [ "${BOOT_MARKERS[*]}" = "login:" ] || MAX_BOOT=""
+    check_req
+    check_boot
     check_keys
 }
 
@@ -558,21 +569,10 @@ fw_failed()
     grep -qE "${FW_FAIL}" "$1" 2>/dev/null
 }
 
-install_run()
+inst_dev()
 {
-    local fw="$1" n="$2" dir="${OUT}/run-$1-$2" disk log fwlog rc start pid
-    mkdir -p "${dir}" || return 1
-    disk="${dir}/disk.qcow2"
-    log="${dir}/install.log"
-    fwlog="${dir}/firmware.log"
-    # 判读只看日志内容、不看时间戳，因此上一轮的串口日志必须先删掉。
-    # wait_inst() 首轮就会 grep INST_ERR，残留日志能让空跑直接判失败；
-    # 末尾的 MARKER 断言同样会被残留日志满足，从而假通过。
-    rm -f "${log}" "${fwlog}" "${dir}/qemu.log" || return 1
-    qemu-img create -f qcow2 "${disk}" 40G \
-        >"${dir}/qemu-img.log" 2>&1 ||
-        { printf 'qemu-img create failed: run-%s-%s\n' \
-              "${fw}" "${n}" >&2; return 1; }
+    local fw="$1" dir="$2" disk="$3"
+
     qemu_base
     fw_args "${fw}" "${dir}" || return 1
     dev_disk "${disk}" "${fw}"
@@ -585,6 +585,64 @@ install_run()
     else
         QARGS+=(-boot order=d)
     fi
+}
+
+inst_prep()
+{
+    local fw="$1" n="$2" dir="$3" disk="$4"
+    local log="${3}/install.log"
+
+    # 判读只看日志内容、不看时间戳，因此上一轮的串口日志必须先删掉。
+    # wait_inst() 首轮就会 grep INST_ERR，残留日志能让空跑直接判失败；
+    # 末尾的 MARKER 断言同样会被残留日志满足，从而假通过。
+    rm -f "${log}" "${dir}/firmware.log" "${dir}/qemu.log" || return 1
+    qemu-img create -f qcow2 "${disk}" 40G \
+        >"${dir}/qemu-img.log" 2>&1 ||
+        { printf 'qemu-img create failed: run-%s-%s\n' \
+              "${fw}" "${n}" >&2; return 1; }
+    inst_dev "${fw}" "${dir}" "${disk}"
+}
+
+inst_note()
+{
+    local fw="$1" n="$2" rc="$3" dir="$4" log="$5" fwlog="$6" start="$7"
+
+    [ "${rc}" -ne 0 ] || return 0
+    case "${rc}" in
+    2) printf 'install failure pattern in run-%s-%s/install.log: %.110s\n' \
+           "${fw}" "${n}" "$(fail_hit "${log}")" >&2 ;;
+    3) printf 'install timeout in run-%s-%s after %ss\n' \
+           "${fw}" "${n}" "$(($(date +%s) - start))" >&2 ;;
+    4) printf 'firmware rejected the media in run-%s-%s: %.110s\n' \
+           "${fw}" "${n}" "$(log_tail "${fwlog}")" >&2 ;;
+    *) printf 'install run %s-%s exited rc=%s\n' \
+           "${fw}" "${n}" "${rc}" >&2 ;;
+    esac
+    fail_note "${fw}" "${log}" "${dir}/qemu.log" "${fwlog}" \
+        "$(($(date +%s) - start))"
+    return 1
+}
+
+inst_mark()
+{
+    local fw="$1" n="$2" dir="$3" log="$4" fwlog="$5" start="$6"
+
+    grep -q "${MARKER}" "${log}" 2>/dev/null ||
+        { printf 'marker missing in run-%s-%s/install.log\n' "${fw}" "${n}" >&2
+          fail_note "${fw}" "${log}" "${dir}/qemu.log" "${fwlog}" \
+              "$(($(date +%s) - start))"
+          return 1; }
+}
+
+install_run()
+{
+    local fw="$1" n="$2" dir="${OUT}/run-$1-$2" disk log fwlog rc start pid
+
+    mkdir -p "${dir}" || return 1
+    disk="${dir}/disk.qcow2"
+    log="${dir}/install.log"
+    fwlog="${dir}/firmware.log"
+    inst_prep "${fw}" "${n}" "${dir}" "${disk}" || return 1
     QARGS+=(-serial "file:${log}")
     start=$(date +%s)
     PROG_AT=${PROGRESS_EVERY}
@@ -594,26 +652,9 @@ install_run()
         "$((start + INSTALL_TIMEOUT))" "${start}"
     rc=$?
     stop_qemu "${pid}"
-    if [ "${rc}" -ne 0 ]; then
-        case "${rc}" in
-        2) printf 'install failure pattern in run-%s-%s/install.log: %.110s\n' \
-               "${fw}" "${n}" "$(fail_hit "${log}")" >&2 ;;
-        3) printf 'install timeout in run-%s-%s after %ss\n' \
-               "${fw}" "${n}" "$(($(date +%s) - start))" >&2 ;;
-        4) printf 'firmware rejected the media in run-%s-%s: %.110s\n' \
-               "${fw}" "${n}" "$(log_tail "${fwlog}")" >&2 ;;
-        *) printf 'install run %s-%s exited rc=%s\n' \
-               "${fw}" "${n}" "${rc}" >&2 ;;
-        esac
-        fail_note "${fw}" "${log}" "${dir}/qemu.log" "${fwlog}" \
-            "$(($(date +%s) - start))"
+    inst_note "${fw}" "${n}" "${rc}" "${dir}" "${log}" "${fwlog}" "${start}" ||
         return 1
-    fi
-    grep -q "${MARKER}" "${log}" 2>/dev/null ||
-        { printf 'marker missing in run-%s-%s/install.log\n' "${fw}" "${n}" >&2
-          fail_note "${fw}" "${log}" "${dir}/qemu.log" "${fwlog}" \
-              "$(($(date +%s) - start))"
-          return 1; }
+    inst_mark "${fw}" "${n}" "${dir}" "${log}" "${fwlog}" "${start}"
 }
 
 probe_log()

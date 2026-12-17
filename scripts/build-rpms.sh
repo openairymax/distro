@@ -650,47 +650,75 @@ sum_of()
     printf '%s\n' "$sum"
 }
 
+man_head()
+{
+    local def
+
+    printf '# AirymaxOS RPM build manifest\n'
+    printf 'stage=rpm\n'
+    printf 'arch=%s\n' "$ARCH"
+    # 时刻与耗时只作台账，不参与可复现性比较：可复现指纹仍是 build_id
+    # 与 source_date_epoch。有了这一段，预算才有实测依据（见
+    # ci/gates/build-budget.sh），否则一轮变慢只能靠事故去发现。
+    printf 'started_at=%s\n' "$START_AT"
+    printf 'finished_at=%s\n' "$1"
+    printf 'elapsed_s=%d\n' "$2"
+    printf 'source_date_epoch=%s\n' "$SOURCE_DATE_EPOCH"
+    if [ -n "$DIST" ]; then
+        printf 'dist=%s\n' "$DIST"
+    fi
+    printf 'build_id=%s\n' "$BUILD_ID"
+    for def in "${DEFS[@]}"; do
+        printf 'define=%s\n' "$def"
+    done
+}
+
+man_specs()
+{
+    local file sum
+
+    while IFS= read -r file; do
+        sum="$(sum_of "$file")" ||
+            die "${E_IO}" "sha256sum 失败: $file"
+        printf 'spec %s %s\n' "$sum" "$(basename "$file")"
+    done < <(printf '%s\n' "${SPECS[@]}" | sort)
+}
+
+# 按 URL 取源的条目把摘要写进清单：发布后回答「这一版取了哪个上游
+# tarball」不必回读配方注释，摘要与配方声明也在此对上同一行。
+man_src()
+{
+    local file
+
+    [ "${#FETCHED[@]}" -gt 0 ] || return 0
+    while IFS= read -r file; do
+        printf 'src %s\n' "$file"
+    done < <(printf '%s\n' "${FETCHED[@]}" | sort -u)
+}
+
+man_rpms()
+{
+    local file rel sum
+
+    while IFS= read -r file; do
+        rel="${file#"$OUT_ABS"/}"
+        sum="$(sum_of "$file")" ||
+            die "${E_IO}" "sha256sum 失败: $file"
+        printf 'rpm %s %s\n' "$sum" "$rel"
+    done < <(find "$OUT_ABS/RPMS" -type f -name '*.rpm' | sort)
+}
+
 write_manifest()
 {
-    local file rel sum def manifest="$OUT_ABS/build-manifest.txt" end_at end
+    local manifest="$OUT_ABS/build-manifest.txt" end_at end
+
     end="$(date -u +%s)"
     end_at="$(date -u -d "@${end}" +%Y-%m-%dT%H:%M:%SZ)"
     {
-        printf '# AirymaxOS RPM build manifest\n'
-        printf 'stage=rpm\n'
-        printf 'arch=%s\n' "$ARCH"
-        # 时刻与耗时只作台账，不参与可复现性比较：可复现指纹仍是 build_id
-        # 与 source_date_epoch。有了这一段，预算才有实测依据（见
-        # ci/gates/build-budget.sh），否则一轮变慢只能靠事故去发现。
-        printf 'started_at=%s\n' "$START_AT"
-        printf 'finished_at=%s\n' "$end_at"
-        printf 'elapsed_s=%d\n' "$((end - START_EPOCH))"
-        printf 'source_date_epoch=%s\n' "$SOURCE_DATE_EPOCH"
-        if [ -n "$DIST" ]; then
-            printf 'dist=%s\n' "$DIST"
-        fi
-        printf 'build_id=%s\n' "$BUILD_ID"
-        for def in "${DEFS[@]}"; do
-            printf 'define=%s\n' "$def"
-        done
-        while IFS= read -r file; do
-            sum="$(sum_of "$file")" ||
-                die "${E_IO}" "sha256sum 失败: $file"
-            printf 'spec %s %s\n' "$sum" "$(basename "$file")"
-        done < <(printf '%s\n' "${SPECS[@]}" | sort)
-        # 按 URL 取源的条目把摘要写进清单：发布后回答「这一版取了哪个上游
-        # tarball」不必回读配方注释，摘要与配方声明也在此对上同一行。
-        if [ "${#FETCHED[@]}" -gt 0 ]; then
-            while IFS= read -r file; do
-                printf 'src %s\n' "$file"
-            done < <(printf '%s\n' "${FETCHED[@]}" | sort -u)
-        fi
-        while IFS= read -r file; do
-            rel="${file#"$OUT_ABS"/}"
-            sum="$(sum_of "$file")" ||
-                die "${E_IO}" "sha256sum 失败: $file"
-            printf 'rpm %s %s\n' "$sum" "$rel"
-        done < <(find "$OUT_ABS/RPMS" -type f -name '*.rpm' | sort)
+        man_head "$end_at" "$((end - START_EPOCH))"
+        man_specs
+        man_src
+        man_rpms
     } > "$manifest"
 }
 
