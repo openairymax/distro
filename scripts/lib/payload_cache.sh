@@ -266,22 +266,34 @@ pc_absorb()
 
 # 本轮下载与清单逐包比对。自建包（载荷目录里已有同名文件）不参与：它们的
 # 字节由本仓的构建产生，跨轮不同是常态，判据只针对上游交付的字节。
+pc_drift_one()
+{
+    local base="$1" sum="$2" dl="$3" self="$4" got
+    [ -f "${dl}/${base}" ] || return 0
+    if [ -n "$self" ] && [ -f "${self}/${base}" ]; then
+        return 0
+    fi
+    got="$(sha256sum "${dl}/${base}" | cut -d' ' -f1)"
+    [ "$got" = "$sum" ] && return 0
+    printf 'AIRY-PAYLOAD-DRIFT %s\n' "$base" >&2
+    printf 'payload cache: drift %s (manifest %s, round %s)\n' \
+        "$base" "$sum" "$got" >&2
+    return 1
+}
+
 pc_drift()
 {
-    local lock="$1" dl="$2" self="$3" base sum got i bad=0
-    [ -n "$lock" ] && [ -d "$dl" ] || return 0
+    local lock="$1" dl="$2" self="$3" base sum i bad=0
+    if [ -z "$lock" ] || [ ! -d "$dl" ]; then
+        return 0
+    fi
     [ "${#PC_BASE[@]}" -gt 0 ] || return 0
     for i in "${!PC_BASE[@]}"; do
         base="${PC_BASE[$i]}"
         sum="${PC_SUM[$i]}"
-        [ -f "${dl}/${base}" ] || continue
-        [ -n "$self" ] && [ -f "${self}/${base}" ] && continue
-        got="$(sha256sum "${dl}/${base}" | cut -d' ' -f1)"
-        [ "$got" = "$sum" ] && continue
-        printf 'AIRY-PAYLOAD-DRIFT %s\n' "$base" >&2
-        printf 'payload cache: drift %s (manifest %s, round %s)\n' \
-            "$base" "$sum" "$got" >&2
-        bad=$((bad + 1))
+        if ! pc_drift_one "$base" "$sum" "$dl" "$self"; then
+            bad=$((bad + 1))
+        fi
     done
     [ "$bad" -eq 0 ]
 }

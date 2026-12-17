@@ -104,6 +104,26 @@ def press(sock, name):
         return
 
 
+def outcome(log, until):
+    if seen(log, MARK):
+        return 0
+    if time.time() >= until:
+        return 3
+    return None
+
+
+def step(sock, log, names, until):
+    rc = outcome(log, until)
+    if rc is None:
+        if seen(log, READY):
+            for name in names:
+                press(sock, name)
+        return None
+    if rc == 3:
+        fail(rc, f"到点未见会话结论: {log}")
+    return rc
+
+
 def main(argv):
     parsed = parse(argv)
     if parsed is None:
@@ -115,15 +135,10 @@ def main(argv):
     if not handshake(sock):
         return fail(1, f"QMP 握手失败: {path}")
     while True:
-        if seen(log, MARK):
+        rc = step(sock, log, names, until)
+        if rc is not None:
             sock.close()
-            return 0
-        if time.time() >= until:
-            sock.close()
-            return fail(3, f"到点未见会话结论: {log}")
-        if seen(log, READY):
-            for name in names:
-                press(sock, name)
+            return rc
         time.sleep(RETRY)
 
 
