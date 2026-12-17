@@ -335,6 +335,15 @@ def expand_envs(rows: list[tuple[str, str]],
     return _uniq_rows(spawned)
 
 
+def _grp_names(members: dict[str, list[tuple[str, str]]],
+               spec: str) -> set[str]:
+    gid = spec[len(GROUP_HEAD):]
+    if gid not in members:
+        raise ValueError(f"comps 未定义包组: {gid}")
+    return {name for typ, name in members[gid]
+            if typ in REQ_KINDS and name}
+
+
 def need_split(rows: list[tuple[str, str]],
                comps: Path) -> tuple[set[str], set[str]]:
     """把安装事务拆成「组内成员」与「显式请求」两组名字。
@@ -349,11 +358,7 @@ def need_split(rows: list[tuple[str, str]],
         if kind != "install":
             continue
         if spec.startswith(GROUP_HEAD):
-            gid = spec[len(GROUP_HEAD):]
-            if gid not in members:
-                raise ValueError(f"comps 未定义包组: {gid}")
-            picked.update(name for typ, name in members[gid]
-                          if typ in REQ_KINDS and name)
+            picked.update(_grp_names(members, spec))
         elif not spec.startswith(ENV_HEAD):
             named.add(spec)
     return picked, named
@@ -365,26 +370,32 @@ def need_pkgs(rows: list[tuple[str, str]], comps: Path) -> set[str]:
     return picked | named
 
 
-def meta_of(pkgdir: Path, kind: str) -> bytes:
+def _repomd(pkgdir: Path) -> ET.Element:
     repomd = pkgdir / "repodata" / "repomd.xml"
     try:
-        root = ET.parse(repomd).getroot()
+        return ET.parse(repomd).getroot()
     except OSError as err:
         raise ValueError(f"仓库索引读取失败: {err}") from err
     except ET.ParseError as err:
         raise ValueError(f"仓库索引解析失败: {err}") from err
-    for data in _desc(root, "data"):
-        if data.get("type") != kind:
-            continue
-        loc = _kids(data, "location")
-        href = loc[0].get("href") if loc else None
-        if not href:
-            raise ValueError(f"仓库 {kind} 元数据缺少 location")
-        try:
-            raw = (pkgdir / href).read_bytes()
-        except OSError as err:
-            raise ValueError(f"仓库 {kind} 元数据读取失败: {err}") from err
-        return gzip.decompress(raw) if raw[:2] == GZIP_MAGIC else raw
+
+
+def _meta_read(pkgdir: Path, kind: str, data: ET.Element) -> bytes:
+    loc = _kids(data, "location")
+    href = loc[0].get("href") if loc else None
+    if not href:
+        raise ValueError(f"仓库 {kind} 元数据缺少 location")
+    try:
+        raw = (pkgdir / href).read_bytes()
+    except OSError as err:
+        raise ValueError(f"仓库 {kind} 元数据读取失败: {err}") from err
+    return gzip.decompress(raw) if raw[:2] == GZIP_MAGIC else raw
+
+
+def meta_of(pkgdir: Path, kind: str) -> bytes:
+    for data in _desc(_repomd(pkgdir), "data"):
+        if data.get("type") == kind:
+            return _meta_read(pkgdir, kind, data)
     raise ValueError(f"仓库索引缺少 {kind} 元数据")
 
 
