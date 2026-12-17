@@ -212,6 +212,25 @@ fw_flat_exempt()
 # miss（缺件，ff_rel 非空表示建链失败且带目标路径）。归类与记账分开，
 # 主循环就只剩「读一行、记一行」——原先四种判据共用一组计数器与
 # continue，多认一种形态就要再压一层分支。
+ff_absent()
+{
+    # 请求名在树内也没有同名文件。先过豁免表：命中的是本版硬件矩阵
+    # 之外的器件，逐条留证据但不计入 miss；未命中才是真的缺件。
+    ff_kind=miss
+    fw_flat_exempt "$1" && ff_kind=exempt
+}
+
+ff_alias()
+{
+    ff_lname=${1##*/}
+    [ -e "$2/${ff_lname}" ] && { ff_rel=; return 0; }
+    # 先按缺件定调，建链成功才改成 link：ln 的失败原因（权限、同名悬空链）
+    # 由 rel 带出，与「树里根本没有」分开记。
+    ff_kind=miss
+    ln -s "$1" "$2/${ff_lname}" 2>/dev/null && ff_kind='link'
+    return 0
+}
+
 fw_flat_one()
 {
     ff_kind=skip
@@ -224,21 +243,10 @@ fw_flat_one()
     [ -e "$1/$3" ] && return 0
     ff_rel=$(fw_flat_lookup "$2" "$3") || ff_rel=
     if [ -z "${ff_rel}" ]; then
-        # 请求名在树内也没有同名文件。先过豁免表：命中的是本版硬件矩阵
-        # 之外的器件，逐条留证据但不计入 miss；未命中才是真的缺件。
-        ff_kind=miss
-        fw_flat_exempt "$3" && ff_kind=exempt
+        ff_absent "$3"
         return 0
     fi
-    ff_lname=${ff_rel##*/}
-    [ -e "$1/${ff_lname}" ] && { ff_rel=; return 0; }
-    # 先按缺件定调，建链成功才改成 link：ln 的失败原因（权限、同名悬空链）
-    # 由 rel 带出，与「树里根本没有」分开记。
-    ff_kind=miss
-    if ln -s "${ff_rel}" "$1/${ff_lname}" 2>/dev/null; then
-        ff_kind='link'
-    fi
-    return 0
+    ff_alias "${ff_rel}" "$1"
 }
 
 # fw_flat_note KIND NAME LINK REL —— 一条请求的结论落到日志与清单。
@@ -329,6 +337,23 @@ fk_fail()
     fk_bad=$(( fk_bad + 1 ))
 }
 
+fk_row()
+{
+    fk_rows=$(( fk_rows + 1 ))
+    if [ ! -e "${ff_origin}/$2" ]; then
+        fk_fail no-target "$1" "$2"
+        return 0
+    fi
+    if [ -L "${ff_origin}/$1" ]; then
+        [ "$(readlink "${ff_origin}/$1")" = "$2" ] ||
+            fk_fail wrong-link "$1" "$2"
+        return 0
+    fi
+    if [ ! -e "${ff_origin}/$1" ]; then
+        fk_fail no-entry "$1" "$2"
+    fi
+}
+
 fw_flat_check()
 {
     fk_bad=0
@@ -340,18 +365,7 @@ fw_flat_check()
     fi
     while IFS=' ' read -r fk_name fk_rel; do
         [ -n "${fk_name}" ] || continue
-        fk_rows=$(( fk_rows + 1 ))
-        if [ ! -e "${ff_origin}/${fk_rel}" ]; then
-            fk_fail no-target "${fk_name}" "${fk_rel}"
-            continue
-        fi
-        if [ -L "${ff_origin}/${fk_name}" ]; then
-            if [ "$(readlink "${ff_origin}/${fk_name}")" != "${fk_rel}" ]; then
-                fk_fail wrong-link "${fk_name}" "${fk_rel}"
-            fi
-        elif [ ! -e "${ff_origin}/${fk_name}" ]; then
-            fk_fail no-entry "${fk_name}" "${fk_rel}"
-        fi
+        fk_row "${fk_name}" "${fk_rel}"
     done <"${ff_list}"
     printf 'rows=%d bad=%d list=%s\n' "${fk_rows}" "${fk_bad}" "${ff_list}"
     [ "${fk_bad}" -eq 0 ]

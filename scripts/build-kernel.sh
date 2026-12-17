@@ -227,29 +227,26 @@ make_tar()
     printf '校验: %s\n' "$(<"${TARBALL}.sha256")"
 }
 
+kargs_tool()
+{
+    [ -z "$JOBS" ] || K_ARGS+=(--jobs "$JOBS")
+    [ -z "$DIST" ] || K_ARGS+=(--dist "$DIST")
+    [ -z "$CROSS" ] || K_ARGS+=(--define "cross_prefix ${CROSS}")
+    [ -z "$GPG_KEY" ] || K_ARGS+=(--gpg-key "$GPG_KEY")
+}
+
+kargs_mode()
+{
+    [ "$NODEPS" -eq 0 ] || K_ARGS+=(--nodeps)
+    [ "$REPO" -eq 0 ] || K_ARGS+=(--repo --stream "$STREAM")
+}
+
 run_build()
 {
-    local -a args=(--spec "$SPEC" --src-dir "$SRC" --out "$OUT_ABS"
-        --arch "$ARCH")
-    if [ -n "$JOBS" ]; then
-        args+=(--jobs "$JOBS")
-    fi
-    if [ -n "$DIST" ]; then
-        args+=(--dist "$DIST")
-    fi
-    if [ -n "$CROSS" ]; then
-        args+=(--define "cross_prefix ${CROSS}")
-    fi
-    if [ "$NODEPS" -eq 1 ]; then
-        args+=(--nodeps)
-    fi
-    if [ "$REPO" -eq 1 ]; then
-        args+=(--repo --stream "$STREAM")
-    fi
-    if [ -n "$GPG_KEY" ]; then
-        args+=(--gpg-key "$GPG_KEY")
-    fi
-    exec "${DISTRO_ROOT}/scripts/build-rpms.sh" "${args[@]}"
+    K_ARGS=(--spec "$SPEC" --src-dir "$SRC" --out "$OUT_ABS" --arch "$ARCH")
+    kargs_tool
+    kargs_mode
+    exec "${DISTRO_ROOT}/scripts/build-rpms.sh" "${K_ARGS[@]}"
 }
 
 main()

@@ -199,15 +199,19 @@ chk_rpm()
 }
 
 # 空串会被下游当成"一个包"或"一个跳过项"去解析，报错点远离命令行。
+chk_items()
+{
+    local label="$1" item
+    shift
+    for item in "$@"; do
+        [ -n "$item" ] || die "${E_INVAL}" "${label}不得为空"
+    done
+}
+
 chk_list()
 {
-    local item
-    for item in "${REQUIRE[@]}"; do
-        [ -n "$item" ] || die "${E_INVAL}" "--require 包名不得为空"
-    done
-    for item in "${SKIPS[@]}"; do
-        [ -n "$item" ] || die "${E_INVAL}" "--closure-skip 不得为空"
-    done
+    chk_items "--require 包名" "${REQUIRE[@]}"
+    chk_items "--closure-skip " "${SKIPS[@]}"
     if [ "${#SKIPS[@]}" -gt 0 ] && [ "$CLOSURE" -eq 0 ]; then
         die "${E_INVAL}" "--closure-skip 需与 --closure 同时使用"
     fi
@@ -252,23 +256,29 @@ arch_ok()
     return 1
 }
 
+take_rpm()
+{
+    local rpm="$1" base
+    base="$(basename "$rpm")"
+    case "$base" in
+    *.src.rpm) return 0 ;;
+    esac
+    arch_ok "$base" ||
+        die "${E_INVAL}" "RPM 架构与 ${ARCH} 不符: ${base}"
+    if [ -n "${seen[$base]:-}" ]; then
+        die "${E_EXIST}" "同名 RPM 出现多次: ${base}"
+    fi
+    seen[$base]="$rpm"
+    cp -p "$rpm" "${PKGDIR}/${base}"
+    NAMES+=("$base")
+}
+
 collect_rpms()
 {
-    local dir rpm base
+    local dir rpm
     local -A seen=()
     while IFS= read -r rpm; do
-        base="$(basename "$rpm")"
-        case "$base" in
-        *.src.rpm) continue ;;
-        esac
-        arch_ok "$base" ||
-            die "${E_INVAL}" "RPM 架构与 ${ARCH} 不符: ${base}"
-        if [ -n "${seen[$base]:-}" ]; then
-            die "${E_EXIST}" "同名 RPM 出现多次: ${base}"
-        fi
-        seen[$base]="$rpm"
-        cp -p "$rpm" "${PKGDIR}/${base}"
-        NAMES+=("$base")
+        take_rpm "$rpm"
     done < <(for dir in "${RPMS[@]}"; do
         find "$dir" -type f -name '*.rpm' -print
     done | sort)
@@ -414,30 +424,30 @@ run_closure()
     printf '闭包收割: 新增 %d 个 RPM（总计 %d）\n' "$CL_NEW" "${#NAMES[@]}"
 }
 
-run_iso()
+iso_args()
 {
-    local add rc=0
+    local add
     # 本脚本组装的就是工作站剖面：底座 .treeinfo 的 variant=Server 会让
     # anaconda 的安装源自述与产品定位不符，这里显式改写。
-    local -a args=(--iso "$BASE" --ks "$KS" --out "${OUT_ABS}/iso"
-                   --arch "$ARCH" --volid "$VOLID" --variant Workstation
-                   --add "$AIRY")
+    ISO_ARGS=(--iso "$BASE" --ks "$KS" --out "${OUT_ABS}/iso"
+              --arch "$ARCH" --volid "$VOLID" --variant Workstation
+              --add "$AIRY")
     for add in "${ADDS[@]}"; do
-        args+=(--add "$add")
+        ISO_ARGS+=(--add "$add")
     done
-    if [ -n "$VERSION" ]; then
-        args+=(--version "$VERSION")
-    fi
-    if [ -n "$GPG_KEY" ]; then
-        args+=(--gpg-key "$GPG_KEY")
-    fi
-    if [ "$MD5" -ne 1 ]; then
-        args+=(--no-md5)
-    fi
+    [ -z "$VERSION" ] || ISO_ARGS+=(--version "$VERSION")
+    [ -z "$GPG_KEY" ] || ISO_ARGS+=(--gpg-key "$GPG_KEY")
+    [ "$MD5" -eq 1 ] || ISO_ARGS+=(--no-md5)
+}
+
+run_iso()
+{
+    local rc=0
+    iso_args
     # tee 而不是只重定向：后处理（卷标、品牌化、isohybrid 对齐、校验块）
     # 的诊断全部走 stderr，只写文件时 CI 控制台上只剩「ok 3 - iso assembly」
     # 一行结论，出问题时无法判断卡在链路的哪一步（run 41144010592）。
-    "${DISTRO_ROOT}/scripts/build-iso.sh" "${args[@]}" \
+    "${DISTRO_ROOT}/scripts/build-iso.sh" "${ISO_ARGS[@]}" \
         2>&1 | tee "${OUT_ABS}/logs/build-iso.log" || rc=$?
     case "$rc" in
     0) ;;

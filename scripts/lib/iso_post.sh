@@ -444,17 +444,24 @@ iso_post_scan()
 # iso_post_seal <iso> <work>
 # 改写阶段，顺序即语义：品牌化会重打包镜像，几何修复必须紧跟其后，
 # hybrid 只做复核，校验块最后写入（见文件头「处理顺序不可调换」）。
+post_brand()
+{
+    [ -n "${ISO_POST_PRODUCT}" ] || return 0
+    iso_post_brand "$1" "$2"
+}
+
+post_md5()
+{
+    [ "${ISO_POST_MD5}" -eq 1 ] || return 0
+    iso_post_md5 "$1" "$2"
+}
+
 iso_post_seal()
 {
-    local iso="$1" work="$2"
-    if [ -n "${ISO_POST_PRODUCT}" ]; then
-        iso_post_brand "${iso}" "${work}" || return 1
-    fi
-    iso_post_fix "${iso}" "${work}" || return 1
-    iso_post_hybrid "${iso}" "${work}" || return 1
-    if [ "${ISO_POST_MD5}" -eq 1 ]; then
-        iso_post_md5 "${iso}" "${work}" || return 1
-    fi
+    post_brand "$1" "$2" || return 1
+    iso_post_fix "$1" "$2" || return 1
+    iso_post_hybrid "$1" "$2" || return 1
+    post_md5 "$1" "$2" || return 1
 }
 
 # iso_post <iso> <ks> <volid> <work> [--no-md5] [--product NAME] [--variant NAME]

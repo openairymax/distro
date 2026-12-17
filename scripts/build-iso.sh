@@ -213,16 +213,21 @@ check_files()
     pick_dest
 }
 
-check_inputs()
+chk_adds()
 {
     local add
+    for add in "${ADDS[@]}"; do
+        [ -e "$add" ] || die "${E_INVAL}" "--add 路径不存在: ${add}"
+    done
+}
+
+check_inputs()
+{
     [ -n "$ISO" ] || die "${E_INVAL}" "--iso 必填"
     [ -f "$ISO" ] || die "${E_INVAL}" "基础 ISO 不存在: ${ISO}"
     [ -n "$KS" ] || die "${E_INVAL}" "--ks 必填"
     [ -f "$KS" ] || die "${E_INVAL}" "kickstart 不存在: ${KS}"
-    for add in "${ADDS[@]}"; do
-        [ -e "$add" ] || die "${E_INVAL}" "--add 路径不存在: ${add}"
-    done
+    chk_adds
 }
 
 # 版本号同时进文件名与 os-release 引用，故先定值、再验形态、最后对账：

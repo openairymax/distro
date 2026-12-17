@@ -258,46 +258,73 @@ parse_args()
     check_keys
 }
 
+fw_cand()
+{
+    if [ -n "${FW_DIR}" ]; then
+        FW_CAND=("${FW_DIR}"/OVMF_CODE*.fd "${FW_DIR}"/AAVMF_CODE*.fd
+                 "${FW_DIR}"/QEMU_EFI*.fd)
+        return 0
+    fi
+    case "${ARCH}" in
+    x86_64)
+        # 与 ci/lib/host.sh 的 uefi_fw_paths 逐字一致：Ubuntu 24.04
+        # 起只有 4M 形态，Debian 另有合并镜像 OVMF.fd，故用 glob
+        # 覆盖命名变化。
+        FW_CAND=(/usr/share/OVMF/OVMF_CODE*.fd /usr/share/ovmf/OVMF.fd
+                 /usr/share/edk2/ovmf/OVMF_CODE*.fd /usr/share/qemu/OVMF.fd)
+        ;;
+    aarch64)
+        # 同样与 uefi_fw_paths 逐字一致：AAVMF 各发行版另带 4M/MS
+        # 变体，QEMU_EFI 也有带版本后缀的命名，枚举单个文件名会在
+        # 只装变体的宿主上误判缺失。
+        FW_CAND=(/usr/share/AAVMF/AAVMF_CODE*.fd
+                 /usr/share/edk2/aarch64/QEMU_EFI*.fd
+                 /usr/share/qemu-efi-aarch64/QEMU_EFI.fd)
+        ;;
+    esac
+}
+
+fw_vars()
+{
+    local c="$1" name
+    name="$(basename "${c}")"
+    case "${name}" in
+    *CODE*)
+        FW_VARS="${c%/*}/$(printf '%s' "${name}" | sed 's/CODE/VARS/')"
+        [ -r "${FW_VARS}" ] || FW_VARS=""
+        ;;
+    esac
+}
+
 fw_probe()
 {
-    local -a cand
-    local c name
-    if [ -n "${FW_DIR}" ]; then
-        cand=("${FW_DIR}"/OVMF_CODE*.fd "${FW_DIR}"/AAVMF_CODE*.fd
-              "${FW_DIR}"/QEMU_EFI*.fd)
-    else
-        case "${ARCH}" in
-        x86_64)
-            # 与 ci/lib/host.sh 的 uefi_fw_paths 逐字一致：Ubuntu 24.04
-            # 起只有 4M 形态，Debian 另有合并镜像 OVMF.fd，故用 glob
-            # 覆盖命名变化。
-            cand=(/usr/share/OVMF/OVMF_CODE*.fd /usr/share/ovmf/OVMF.fd
-                  /usr/share/edk2/ovmf/OVMF_CODE*.fd /usr/share/qemu/OVMF.fd)
-            ;;
-        aarch64)
-            # 同样与 uefi_fw_paths 逐字一致：AAVMF 各发行版另带 4M/MS
-            # 变体，QEMU_EFI 也有带版本后缀的命名，枚举单个文件名会在
-            # 只装变体的宿主上误判缺失。
-            cand=(/usr/share/AAVMF/AAVMF_CODE*.fd
-                  /usr/share/edk2/aarch64/QEMU_EFI*.fd
-                  /usr/share/qemu-efi-aarch64/QEMU_EFI.fd)
-            ;;
-        esac
-    fi
-    for c in "${cand[@]}"; do
+    local c
+    fw_cand
+    for c in "${FW_CAND[@]}"; do
         [ -r "${c}" ] || continue
         FW_CODE="$c"
         FW_VARS=""
-        name="$(basename "${c}")"
-        case "${name}" in
-        *CODE*)
-            FW_VARS="${c%/*}/$(printf '%s' "${name}" | sed 's/CODE/VARS/')"
-            [ -r "${FW_VARS}" ] || FW_VARS=""
-            ;;
-        esac
+        fw_vars "$c"
         return 0
     done
     return 1
+}
+
+fw_check()
+{
+    [ "${FIRMWARE}" != bios ] || return 0
+    fw_probe && return 0
+    # --firmware both 是「能测就测两条腿」的意图声明，宿主机没有
+    # OVMF/AAVMF 时 UEFI 腿本就无从执行。此时按 bios 腿继续，而不是
+    # 让整轮装机段以参数错误退出：否则一台未装 edk2 的构建机连 BIOS
+    # 腿的证据也拿不到，缺陷被环境问题掩盖。
+    if [ "${FIRMWARE}" = both ]; then
+        printf 'install-test: 未找到 UEFI 固件，' >&2
+        printf 'UEFI 腿降级为跳过，仅跑 BIOS 腿\n' >&2
+        FIRMWARE=bios
+        return 0
+    fi
+    die "未找到 UEFI 固件（OVMF/AAVMF）"
 }
 
 check_env()
@@ -318,19 +345,7 @@ check_env()
     if [ -n "${BOOT_KEYS}" ] && ! need python3; then
         die "--boot-keys 需要宿主提供 python3"
     fi
-    if [ "${FIRMWARE}" != bios ] && ! fw_probe; then
-        # --firmware both 是「能测就测两条腿」的意图声明，宿主机没有
-        # OVMF/AAVMF 时 UEFI 腿本就无从执行。此时按 bios 腿继续，而不是
-        # 让整轮装机段以参数错误退出：否则一台未装 edk2 的构建机连 BIOS
-        # 腿的证据也拿不到，缺陷被环境问题掩盖。
-        if [ "${FIRMWARE}" = both ]; then
-            printf 'install-test: 未找到 UEFI 固件，' >&2
-            printf 'UEFI 腿降级为跳过，仅跑 BIOS 腿\n' >&2
-            FIRMWARE=bios
-        else
-            die "未找到 UEFI 固件（OVMF/AAVMF）"
-        fi
-    fi
+    fw_check
 }
 
 need()
@@ -709,24 +724,38 @@ drain()
 # 返回 0 命中启动标记、1 超时或进程早退未达标记、2 命中引导失败标记、
 # 3 固件判定磁盘不可引导。返回 3 与 wait_inst 同义：盘上没有可引导代码时
 # guest 不会向 ttyS0 写字，再等满 --boot-timeout 也只是空转。
+mark_step()
+{
+    local log="$1" fwlog="$2" pid="$3" rc=0
+
+    probe_log "${log}" || rc=$?
+    case "${rc}" in
+    0) return 0 ;;
+    2) drain "${log}"; return 2 ;;
+    esac
+    fw_failed "${fwlog}" && return 3
+    if ! kill -0 "${pid}" 2>/dev/null; then
+        # 进程可能刚写完标记就被回收，退出后必须再判一次，
+        # 否则短生命周期生产者会被误报为启动未完成。
+        probe_log "${log}"
+        return $?
+    fi
+    return 4
+}
+
 wait_marker()
 {
     local log="$1" fwlog="$2" pid="$3" deadline="$4" start="$5" rc now
     while :; do
-        probe_log "${log}"
-        rc=$?
-        [ "${rc}" -eq 0 ] && return 0
-        if [ "${rc}" -eq 2 ]; then
-            drain "${log}"
-            return 2
-        fi
-        fw_failed "${fwlog}" && return 3
-        if ! kill -0 "${pid}" 2>/dev/null; then
-            # 进程可能刚写完标记就被回收，退出后必须再判一次，
-            # 否则短生命周期生产者会被误报为启动未完成。
-            probe_log "${log}"
-            return $?
-        fi
+        rc=0
+        mark_step "${log}" "${fwlog}" "${pid}" || rc=$?
+        case "${rc}" in
+        0) return 0 ;;
+        2) return 2 ;;
+        3) return 3 ;;
+        4) ;;
+        *) return "${rc}" ;;
+        esac
         now=$(date +%s)
         [ "${now}" -lt "${deadline}" ] || return 1
         progress "${log}" "$((now - start))"
@@ -808,32 +837,39 @@ stage_absent()
 # 登录提示与 multi-user 并行拉起的两个观察者之间有毫秒级竞态，因此标记
 # 命中后再给 STAGE_WAIT 秒收齐；行齐立即返回，不以固定等待拖慢正常启动。
 # 缺行时把缺的序号与代号一并报出，下一次现场验收不必人工数段。
-wait_stages()
+stages_plan()
 {
-    local log="$1" total want rows miss deadline
+    local want
 
-    total=$(stage_table | wc -l)
-    if [ "${total}" -eq 0 ]; then
+    ST_TOTAL=$(stage_table | wc -l)
+    if [ "${ST_TOTAL}" -eq 0 ]; then
         printf 'stage table unreadable: %s\n' \
             "${DISTRO_ROOT}/../system/scripts/ui.sh" >&2
         return 1
     fi
-    rows=$(stage_want) || return 1
-    want=$(printf '%s\n' "${rows}" | wc -l)
+    ST_ROWS=$(stage_want) || return 1
+    want=$(printf '%s\n' "${ST_ROWS}" | wc -l)
     [ "${want}" -gt 0 ] || {
         printf 'stage set empty after profile mask\n' >&2
         return 1
     }
-    [ "${want}" -eq "${total}" ] ||
+    [ "${want}" -eq "${ST_TOTAL}" ] ||
         printf 'profile masks %s stage(s): %s of %s expected\n' \
-            "$((total - want))" "${want}" "${total}" >&2
+            "$((ST_TOTAL - want))" "${want}" "${ST_TOTAL}" >&2
+}
+
+wait_stages()
+{
+    local log="$1" miss deadline
+
+    stages_plan || return 1
     deadline=$(( $(date +%s) + STAGE_WAIT ))
     while :; do
-        miss=$(stage_absent "${log}" "${total}" <<<"${rows}")
+        miss=$(stage_absent "${log}" "${ST_TOTAL}" <<<"${ST_ROWS}")
         [ -z "${miss}" ] && return 0
         if [ "$(date +%s)" -ge "${deadline}" ]; then
             printf 'boot stages missing in %s: %s(of %s)\n' \
-                "${log}" "${miss}" "${total}" >&2
+                "${log}" "${miss}" "${ST_TOTAL}" >&2
             return 1
         fi
         sleep 1
@@ -895,24 +931,41 @@ boot_verdict()
     return 1
 }
 
-boot_run()
+boot_prep()
 {
-    local fw="$1" n="$2" dir="${OUT}/run-$1-$2"
-    local disk="${dir}/disk.qcow2" log="${dir}/boot.log"
-    local fwlog="${dir}/firmware.log"
-    local pid start now code keypid
+    local fw="$1" n="$2" dir="$3" disk="$4"
+
     [ -f "${disk}" ] || {
         printf 'no disk for run-%s-%s\n' "${fw}" "${n}" >&2
         return 1
     }
     # 同 install_run：boot.log 若不轮转，wait_marker 首轮就能被上一轮的
     # 标记满足，空跑会被判为启动成功。
-    rm -f "${log}" "${fwlog}" "${dir}/qemu-boot.log" \
+    rm -f "${dir}/boot.log" "${dir}/firmware.log" "${dir}/qemu-boot.log" \
         "${dir}/q.sock" "${dir}/qmp-keys.log" || return 1
     qemu_base
     fw_args "${fw}" "${dir}" || return 1
     dev_disk "${disk}" "${fw}"
     dev_dbg "${fw}" "${dir}"
+}
+
+boot_time()
+{
+    local fw="$1" n="$2"
+    if [ -n "${MAX_BOOT}" ] && [ "${BOOT_S}" -gt "${MAX_BOOT}" ]; then
+        printf 'boot run %s-%s took %ss > %ss\n' "${fw}" "${n}" \
+            "${BOOT_S}" "${MAX_BOOT}" >&2
+        return 1
+    fi
+}
+
+boot_run()
+{
+    local fw="$1" n="$2" dir="${OUT}/run-$1-$2"
+    local disk="${dir}/disk.qcow2" log="${dir}/boot.log"
+    local fwlog="${dir}/firmware.log"
+    local pid start now code keypid
+    boot_prep "${fw}" "${n}" "${dir}" "${disk}" || return 1
     [ -z "${BOOT_KEYS}" ] ||
         QARGS+=(-qmp "unix:${dir}/q.sock,server=on,wait=off")
     QARGS+=(-boot order=c -serial "file:${log}")
@@ -932,11 +985,7 @@ boot_run()
     BOOT_S=$((now - start))
     boot_verdict "${fw}" "${n}" "${code}" "${log}" "${dir}" "${fwlog}" ||
         return 1
-    if [ -n "${MAX_BOOT}" ] && [ "${BOOT_S}" -gt "${MAX_BOOT}" ]; then
-        printf 'boot run %s-%s took %ss > %ss\n' "${fw}" "${n}" \
-            "${BOOT_S}" "${MAX_BOOT}" >&2
-        return 1
-    fi
+    boot_time "${fw}" "${n}"
 }
 
 legs_build()

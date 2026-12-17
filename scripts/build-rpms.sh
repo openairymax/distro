@@ -206,19 +206,23 @@ set_release()
     DEFS+=("airy_release $value")
 }
 
+specs_dir()
+{
+    local dir="$1" file
+    [ -d "$dir" ] || die "${E_INVAL}" "配方目录不存在: $dir"
+    while IFS= read -r file; do
+        SPECS+=("$file")
+    done < <(find "$dir" -maxdepth 1 -type f -name '*.spec' | sort)
+}
+
 collect_specs()
 {
-    local dir file
+    local dir
     if [ "${#SPECS[@]}" -eq 0 ] && [ "${#SPEC_DIRS[@]}" -eq 0 ]; then
         SPEC_DIRS=("${DISTRO_ROOT}/specs")
     fi
     for dir in "${SPEC_DIRS[@]}"; do
-        if [ ! -d "$dir" ]; then
-            die "${E_INVAL}" "配方目录不存在: $dir"
-        fi
-        while IFS= read -r file; do
-            SPECS+=("$file")
-        done < <(find "$dir" -maxdepth 1 -type f -name '*.spec' | sort)
+        specs_dir "$dir"
     done
     if [ "${#SPECS[@]}" -eq 0 ]; then
         die "${E_INVAL}" "未找到配方（--spec/--spec-dir）"

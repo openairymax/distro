@@ -252,13 +252,11 @@ check_stale()
     return "${rc}"
 }
 
-verify()
+# 探测开关与菜单停留时间都必须在 GRUB 默认文件里就位：前者防菜单并入
+# 其他发行版条目，后者防每次冷启动白等默认的三秒。
+check_meta()
 {
-    local line rc=0
-    line=$(read_args)
-    check_set "${args}" "${line}" missing "" || rc=1
-    check_stale "${stale}" "${line}" || rc=1
-    check_consoles "${line}" || rc=1
+    local rc=0
     [ "$(read_prober)" = true ] || {
         note 'GRUB_DISABLE_OS_PROBER is not true'
         rc=1
@@ -267,6 +265,17 @@ verify()
         note "GRUB_TIMEOUT is not ${timeout}"
         rc=1
     }
+    return "${rc}"
+}
+
+verify()
+{
+    local line rc=0
+    line=$(read_args)
+    check_set "${args}" "${line}" missing "" || rc=1
+    check_stale "${stale}" "${line}" || rc=1
+    check_consoles "${line}" || rc=1
+    check_meta || rc=1
     [ "${rc}" -eq 0 ] || return 1
     note "ok: ${defaults} carries '$(console_args) ${args}' timeout=${timeout}"
 }
@@ -424,22 +433,37 @@ pick_cfg()
 
 # 生成失败而旧配置可用时保留旧配置：引导能力优先于菜单整洁，且旧配置来自
 # 安装器的 --append，首启仍有启动画面。这种情况必须以 skip 显式上报。
-regen()
+regen_prep()
 {
-    local bak="${state%/*}/grub.cfg.prev"
     command -v "${mkconfig}" >/dev/null 2>&1 ||
         fail "${mkconfig} unavailable"
     [ -s "${cfg}" ] || fail "grub config '${cfg}' missing or empty"
+}
+
+regen_try()
+{
+    "${mkconfig}" -o "${cfg}" >/dev/null 2>&1 && [ -s "${cfg}" ] &&
+        grep -q 'menuentry' "${cfg}"
+}
+
+regen_fallback()
+{
+    cp -f "$1" "${cfg}" || fail "restore ${cfg} failed"
+    rm -f "$1"
+    note "skip: kept previous ${cfg} (generation failed)"
+}
+
+regen()
+{
+    local bak="${state%/*}/grub.cfg.prev"
+    regen_prep
     cp -f "${cfg}" "${bak}" || fail "backup ${cfg} failed"
-    if "${mkconfig}" -o "${cfg}" >/dev/null 2>&1 && [ -s "${cfg}" ] &&
-        grep -q 'menuentry' "${cfg}"; then
+    if regen_try; then
         rm -f "${bak}"
         note "regenerated: ${cfg}"
         return 0
     fi
-    cp -f "${bak}" "${cfg}" || fail "restore ${cfg} failed"
-    rm -f "${bak}"
-    note "skip: kept previous ${cfg} (generation failed)"
+    regen_fallback "${bak}"
 }
 
 # 字体是 gfxmode 段落的前提：00_header 的 `loadfont $font` 找的是
