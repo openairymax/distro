@@ -211,39 +211,73 @@ cfg_brand_prep()
 # 写回定位，verifies 保留镜像内相对路径用于回读断言。
 # variant 为空时不改介质自述里的产品变体（站点派生等无剖面信息的调用方）。
 # 返回 0 至少改写一个引导配置；77 全部已合规无需重新打包；1 失败。
-iso_cfg_brand()
+brand_one()
+{
+    local iso="$1" product="$2" variant="$3" work="$4" cfg="$5"
+    local src="$6" rc=0
+
+    cfg_brand_prep "${iso}" "${product}" "${variant}" "${work}" \
+        "${cfg}" "${src}" || rc=$?
+    case "${rc}" in
+    0) return 0 ;;
+    3) return 3 ;;
+    esac
+    iso_post_log "引导配置 ${cfg} 品牌化失败（退出码 ${rc}）"
+    return 1
+}
+
+brand_prep_all()
 {
     local iso="$1" product="$2" variant="$3" work="$4"
-    local cfg name src rc=0 item
-    local -a puts=() verifies=()
-    mkdir -p "${work}/post" "${work}/logs"
+    local cfg name src rc=0
+
     for cfg in EFI/BOOT/grub.cfg isolinux/isolinux.cfg .treeinfo \
         .discinfo isolinux/boot.msg; do
         name="$(basename "${cfg}")"
         src="${work}/post/${name}"
-        rc=0
-        cfg_brand_prep "${iso}" "${product}" "${variant}" "${work}" \
+        brand_one "${iso}" "${product}" "${variant}" "${work}" \
             "${cfg}" "${src}" || rc=$?
-        case "${rc}" in
-        0)
-            puts+=("${src}|/${cfg}")
-            verifies+=("${src}|${cfg}")
-            ;;
-        3) ;;
-        *)
-            iso_post_log "引导配置 ${cfg} 品牌化失败（退出码 ${rc}）"
+        if [ "${rc}" -eq 0 ]; then
+            printf '%s|%s\n' "${src}" "${cfg}"
+        elif [ "${rc}" -ne 3 ]; then
             return 1
-            ;;
-        esac
+        fi
+        rc=0
     done
-    if [ "${#puts[@]}" -eq 0 ]; then
-        return 77
-    fi
-    iso_xor_put "${iso}" "${work}" "${puts[@]}" || return 1
-    for item in "${verifies[@]}"; do
+    return 0
+}
+
+brand_check_all()
+{
+    local iso="$1" product="$2" variant="$3" work="$4" item
+    shift 4
+    for item in "$@"; do
         iso_cfg_verify "${iso}" "${item%%|*}" "${item#*|}" \
             "${product}" "${variant}" "${work}" || return 1
     done
+}
+
+iso_cfg_brand()
+{
+    local iso="$1" product="$2" variant="$3" work="$4"
+    local item cfg list
+    local -a puts=() verifies=() got=()
+    mkdir -p "${work}/post" "${work}/logs"
+    list="${work}/post/brand.list"
+    brand_prep_all "${iso}" "${product}" "${variant}" "${work}" \
+        >"${list}" || return 1
+    mapfile -t got <"${list}"
+    if [ "${#got[@]}" -eq 0 ]; then
+        return 77
+    fi
+    for item in "${got[@]}"; do
+        cfg="${item#*|}"
+        puts+=("${item%%|*}|/${cfg}")
+        verifies+=("${item%%|*}|${cfg}")
+    done
+    iso_xor_put "${iso}" "${work}" "${puts[@]}" || return 1
+    brand_check_all "${iso}" "${product}" "${variant}" "${work}" \
+        "${verifies[@]}" || return 1
     return 0
 }
 

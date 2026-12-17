@@ -305,17 +305,25 @@ airy_pre()
 # %post --nochroot 的 /tmp 是安装器自己的 /tmp，记录会随安装器消失；装成后
 # 的系统要读它，只能复制进目标根。目标根挂载点是安装器的实现细节
 # （/mnt/sysroot 与 /mnt/sysimage 随版本变化），按可执行文件实际位置判定。
-airy_keep()
+keep_root()
 {
-    local src="${AIRY_REC:-/tmp/airymax-disk.json}" root=
+    local root
 
     for root in "${ANA_INSTALL_PATH-}" "${INSTALL_ROOT-}" \
         /mnt/sysroot /mnt/sysimage; do
         if [ -n "${root}" ] && [ -d "${root}/etc" ]; then
-            break
+            printf '%s\n' "${root}"
+            return 0
         fi
-        root=
     done
+    return 0
+}
+
+airy_keep()
+{
+    local src="${AIRY_REC:-/tmp/airymax-disk.json}" root=
+
+    root="$(keep_root)"
     if [ -z "${root}" ]; then
         airy_out "AIRYMAX-DISK-KEEP-FAIL reason=no-install-root"
         return 1

@@ -62,20 +62,25 @@ readonly AIRY_UI="${AIRY_UI:-/dev/console}"
 # airy_beat <text> — 只写可用控制台。心跳走这条通道：写进标准输出会被
 # %post 的 --log 收走，随后又被逐行回放抄一遍，同一行于是在串口上出现
 # 两次，第二次还带着回放前缀。
+beat_write()
+{
+    printf '%s\n' "$1" >"$2" 2>/dev/null || :
+}
+
 airy_beat()
 {
     local last=
 
     if [ -n "${AIRY_CONSOLE:-}" ]; then
-        printf '%s\n' "$*" >"${AIRY_CONSOLE}" 2>/dev/null || :
+        beat_write "$*" "${AIRY_CONSOLE}"
         return 0
     fi
     if [ -w "${AIRY_SER}" ]; then
-        printf '%s\n' "$*" >"${AIRY_SER}" 2>/dev/null || :
+        beat_write "$*" "${AIRY_SER}"
         last="$(tr ' ' '\n' <"${AIRY_ACT}" 2>/dev/null | sed -n '$p')" || last=''
         [ "${last}" = "${AIRY_SER##*/}" ] && return 0
     fi
-    printf '%s\n' "$*" >"${AIRY_UI}" 2>/dev/null || :
+    beat_write "$*" "${AIRY_UI}"
     return 0
 }
 
@@ -116,6 +121,19 @@ wait_beat()
 # airy_wait [-q] <name> <cmd...> — 前台跑命令，慢于 BEAT 秒就持续报心跳。
 # 退出码原样透传，调用方的 || 分支与 set -e 语义都不变。-q 只丢掉命令自身
 # 的输出，心跳仍走控制台。
+wait_exec()
+{
+    local quiet="$1" rc=0
+
+    shift
+    if [ "${quiet}" -eq 1 ]; then
+        "$@" >/dev/null 2>&1 || rc=$?
+    else
+        "$@" || rc=$?
+    fi
+    return "${rc}"
+}
+
 airy_wait()
 {
     local quiet=0 name bpid= rc=0
@@ -127,11 +145,7 @@ airy_wait()
     shift
     wait_beat "${name}" &
     bpid=$!
-    if [ "${quiet}" -eq 1 ]; then
-        "$@" >/dev/null 2>&1 || rc=$?
-    else
-        "$@" || rc=$?
-    fi
+    wait_exec "${quiet}" "$@" || rc=$?
     kill "${bpid}" 2>/dev/null || :
     wait "${bpid}" 2>/dev/null || :
     return "${rc}"

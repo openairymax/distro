@@ -55,17 +55,24 @@ aid_digest()
     done | sha256sum | cut -c1-12
 }
 
+aid_env()
+{
+    local id="${AIRYMAX_BUILD_ID:-}"
+
+    if [ -z "${id}" ] && [ -n "${AIRYMAX_RUN_ID:-}" ] &&
+        [ -n "${AIRYMAX_COMMIT:-}" ]; then
+        id="r${AIRYMAX_RUN_ID}-g$(printf '%s' "${AIRYMAX_COMMIT}" | cut -c1-12)"
+    fi
+    printf '%s' "${id}"
+}
+
 airy_build_id()
 {
     local root="$1" id=""
     shift
     [ "$#" -gt 0 ] || set -- "${root}"/specs/*.spec
 
-    id="${AIRYMAX_BUILD_ID:-}"
-    if [ -z "${id}" ] && [ -n "${AIRYMAX_RUN_ID:-}" ] &&
-        [ -n "${AIRYMAX_COMMIT:-}" ]; then
-        id="r${AIRYMAX_RUN_ID}-g$(printf '%s' "${AIRYMAX_COMMIT}" | cut -c1-12)"
-    fi
+    id="$(aid_env)"
     if [ -z "${id}" ]; then
         id="$(aid_commit "${root}")"
         [ -z "${id}" ] || id="g${id}"

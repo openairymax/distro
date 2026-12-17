@@ -73,16 +73,25 @@ gd_files()
     [ -s "$list" ]
 }
 
+gd_meta6()
+{
+    local rpm="$1" k v
+
+    for k in NAME VERSION RELEASE LICENSE SUMMARY ARCH; do
+        v="$(gd_meta "${rpm}" "${k}")" || return 1
+        printf '%s\n' "${v}"
+    done
+}
+
 gd_spec()
 {
     local rpm="$1" tree="$2" list="$3" spec="$4"
     local name ver rel lic sum arch
-    name="$(gd_meta "$rpm" NAME)" || return 1
-    ver="$(gd_meta "$rpm" VERSION)" || return 1
-    rel="$(gd_meta "$rpm" RELEASE)" || return 1
-    lic="$(gd_meta "$rpm" LICENSE)" || return 1
-    sum="$(gd_meta "$rpm" SUMMARY)" || return 1
-    arch="$(gd_meta "$rpm" ARCH)" || return 1
+    local -a f=()
+    mapfile -t f < <(gd_meta6 "${rpm}")
+    [ "${#f[@]}" -eq 6 ] || return 1
+    name="${f[0]}" ver="${f[1]}" rel="${f[2]}"
+    lic="${f[3]}" sum="${f[4]}" arch="${f[5]}"
     : >"$spec"
     {
         printf 'Name: %s\n' "$name"
@@ -151,6 +160,16 @@ gd_verify()
     printf '载荷兜底: %s -> %s\n' "$(basename "$old")" "$(basename "$new")"
 }
 
+guard_repack()
+{
+    local src="$1" work="$2" tree="$3" list="$4" spec="$5"
+
+    gd_extract "${src}" "${tree}" &&
+        gd_files "${src}" "${list}" &&
+        gd_spec "${src}" "${tree}" "${list}" "${spec}" &&
+        gd_build "${work}" "${spec}"
+}
+
 guard_payload()
 {
     local pkg="$1" work="$2"
@@ -167,10 +186,7 @@ guard_payload()
     tree="${work}/tree"
     list="${work}/files.list"
     spec="${work}/${GD_NAME}.spec"
-    gd_extract "$src" "$tree" || return 1
-    gd_files "$src" "$list" || return 1
-    gd_spec "$src" "$tree" "$list" "$spec" || return 1
-    gd_build "$work" "$spec" || return 1
+    guard_repack "${src}" "${work}" "${tree}" "${list}" "${spec}" || return 1
     out="$(find "${work}/out" -type f -name "${GD_NAME}-*.rpm" | sort | head -n1)"
     if [ -z "$out" ]; then
         printf 'guard: 重打包未产出 RPM（日志 %s/rpmbuild.log）\n' "$work" >&2
