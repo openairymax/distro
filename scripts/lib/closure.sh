@@ -609,6 +609,27 @@ cl_slow()
 # 29 KiB/s 爬了 30 分钟只到 53 MiB，最后撞上 step 时限）。预热 CL_WARM 秒
 # 后，每 CL_SAMPLE 秒按 cl_slow 复核一次，判慢即换下一个镜像根——快照
 # 之间是等价关系，慢根没有坚持的理由。
+cl_warm_due()
+{
+    [ "$1" -eq 0 ] && [ "$2" -ge "$CL_WARM" ]
+}
+
+cl_take_due()
+{
+    [ "$1" -gt 0 ] && [ $(( $2 - $1 )) -ge "$CL_SAMPLE" ]
+}
+
+cl_swap()
+{
+    local log="$1" el="$2" mark="$3" tb="$4" sb="$5" rate="$6" pid="$7"
+    cl_slow "$log" "$el" "$mark" "$tb" "$sb" "$rate" || return 1
+    printf 'closure: 镜像根 %sKiB/s 无法在 %s 秒内收尾（观测 %ss），换根\n' \
+        "$rate" "$CL_ETA" "$(( el - tb ))" >&2
+    cl_kill "$pid"
+    CL_SLOW=1
+    return 0
+}
+
 cl_watch()
 {
     local work="$1" pid="$2" t0="$3" log="$4"
@@ -630,18 +651,13 @@ cl_watch()
         fi
         quiet="$(cl_quiet "$mark" "$prev" "$quiet")"
         prev="$mark"
-        if [ "$tbase" -eq 0 ] && [ "$el" -ge "$CL_WARM" ]; then
+        if cl_warm_due "$tbase" "$el"; then
             tbase=$el
             sbase=$mark
         fi
-        if [ "$tbase" -gt 0 ] &&
-            [ $(( el - tbase )) -ge "$CL_SAMPLE" ]; then
+        if cl_take_due "$tbase" "$el"; then
             rate=$(( (mark - sbase) / 1024 / (el - tbase) ))
-            if cl_slow "$log" "$el" "$mark" "$tbase" "$sbase" "$rate"; then
-                printf 'closure: 镜像根 %sKiB/s 无法在 %s 秒内收尾（观测 %ss），换根\n' \
-                    "$rate" "$CL_ETA" "$(( el - tbase ))" >&2
-                cl_kill "$pid"
-                CL_SLOW=1
+            if cl_swap "$log" "$el" "$mark" "$tbase" "$sbase" "$rate" "$pid"; then
                 return 0
             fi
             tbase=$el
@@ -880,39 +896,65 @@ cl_has_dl()
 # 清单每行「sha256  文件名  NEVRA」：文件名是池里的身份，NEVRA 供离线
 # 重放逐个点名，sha256 使池里那一份可以被独立复核。先写临时文件再改名，
 # 中途失败不会留下半份清单让下一轮误以为已钉住。
-cl_lock_write()
+cl_lock_begin()
 {
-    local dl="$1" lock="$2" rpm base nev n=0 sum
+    local lock="$1"
     : >"${lock}.tmp"
-    if ! pc_ready; then
-        rm -f "${lock}.tmp"
-        printf 'closure: 校验器缺失（%s），拒绝写清单\n' "$CL_RPM" >&2
+    if pc_ready; then
+        return 0
+    fi
+    rm -f "${lock}.tmp"
+    printf 'closure: 校验器缺失（%s），拒绝写清单\n' "$CL_RPM" >&2
+    return 1
+}
+
+cl_lock_line()
+{
+    local rpm="$1" sum nev
+    sum="$(sha256sum "$rpm" | cut -d' ' -f1)" || return 1
+    nev="$("$CL_RPM" -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' \
+        "$rpm" 2>/dev/null)" || return 1
+    [ -n "$nev" ] || return 1
+    printf '%s  %s  %s\n' "$sum" "$(basename "$rpm")" "$nev"
+}
+
+cl_lock_one()
+{
+    local rpm="$1" tmp="$2" base line
+    base="$(basename "$rpm")"
+    # 清单是把某份字节钉成基准的动作，钉住的必须是自洽的包。把截断包
+    # 写进去，下一轮就「摘要核对通过」而永远重下不到正确字节，等于把
+    # 一次传输故障固化成产品的长期缺陷。
+    if ! pc_sane "$rpm"; then
+        rm -f "$tmp"
+        printf 'closure: 拒绝把未通过自校验的包写进清单（%s）\n' \
+            "$base" >&2
         return 1
     fi
-    while IFS= read -r rpm; do
-        base="$(basename "$rpm")"
-        # 清单是把某份字节钉成基准的动作，钉住的必须是自洽的包。把截断包
-        # 写进去，下一轮就「摘要核对通过」而永远重下不到正确字节，等于把
-        # 一次传输故障固化成产品的长期缺陷。
-        if ! pc_sane "$rpm"; then
-            rm -f "${lock}.tmp"
-            printf 'closure: 拒绝把未通过自校验的包写进清单（%s）\n' \
-                "$base" >&2
-            return 1
-        fi
-        sum="$(sha256sum "$rpm" | cut -d' ' -f1)" || return 1
-        nev="$("$CL_RPM" -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' \
-            "$rpm" 2>/dev/null)" || return 1
-        [ -n "$nev" ] || return 1
-        printf '%s  %s  %s\n' "$sum" "$base" "$nev" >>"${lock}.tmp"
-        n=$((n + 1))
-    done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm' | LC_ALL=C sort)
+    line="$(cl_lock_line "$rpm")" || return 1
+    printf '%s\n' "$line" >>"$tmp"
+}
+
+cl_lock_done()
+{
+    local lock="$1" n="$2"
     if [ "$n" -eq 0 ]; then
         rm -f "${lock}.tmp"
         return 1
     fi
     mv "${lock}.tmp" "$lock" || return 1
     printf 'closure: 闭包清单写出 %s 个包（%s）\n' "$n" "$lock"
+}
+
+cl_lock_write()
+{
+    local dl="$1" lock="$2" rpm n=0
+    cl_lock_begin "$lock" || return 1
+    while IFS= read -r rpm; do
+        cl_lock_one "$rpm" "${lock}.tmp" || return 1
+        n=$((n + 1))
+    done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm' | LC_ALL=C sort)
+    cl_lock_done "$lock" "$n"
 }
 
 # 池与清单逐项吻合才允许离线重放。缺项或摘要不符说明池不完整或被人改过，
@@ -1000,34 +1042,24 @@ cl_lock_pre()
 # 按 NEVRA 点名而不按组求解——组解析要读远端 comps，离线时它并不存在；
 # 关掉弱依赖补全，使事务与钉住的那一次一致。自建包的字节来自载荷仓库
 # （--repofrompath），池段对 CL_OWN 设了 exclude，两者不会争同一份名字。
-cl_replay()
+cl_replay_pool()
 {
-    local arch="$1" pkg="$2" work="$3" log="$4"
-
-    # 重放按清单 NEVRA 点名，不经 cl_args 构造事务；引导链仍要在此登记，
-    # 否则审计无从判断载荷能否满足装机阶段的引导请求。
-    cl_boot "$arch" || return 1
-    cl_lock_pre "$pkg" || return 1
+    local work="$1" repo="${1}/repos/pool.repo"
     rm -rf "${work}/repos" "${work}/dl"
     mkdir -p "${work}/repos"
-    cl_pool_init "${work}/repos/pool.repo" || {
+    cl_pool_init "$repo" || {
         CL_STAGE="池索引不可用"
         return 1
     }
-    [ -f "${work}/repos/pool.repo" ] || {
+    [ -f "$repo" ] || {
         CL_STAGE="池索引不可用"
         return 1
     }
-    printf '%s\n' "$CL_POOL" >"${work}/mirror-root.txt"
-    : >"$log"
-    printf '## 离线重放 %s（%d 个包）\n' "$CL_LOCK" "${#CL_ARGS[@]}" >>"$log"
-    CL_XOPTS=(--setopt=install_weak_deps=0)
-    if ! cl_run "$work" "$arch" "$pkg" "$log"; then
-        CL_XOPTS=()
-        CL_STAGE="离线求解失败（${log##*/}）"
-        return 1
-    fi
-    CL_XOPTS=()
+}
+
+cl_replay_tail()
+{
+    local work="$1" pkg="$2"
     cl_harvest "${work}/dl" "$pkg" || {
         CL_STAGE="收割失败"
         return 1
@@ -1040,6 +1072,27 @@ cl_replay()
         CL_STAGE="载荷缺包"
         return 1
     }
+}
+
+cl_replay()
+{
+    local arch="$1" pkg="$2" work="$3" log="$4"
+    # 重放按清单 NEVRA 点名，不经 cl_args 构造事务；引导链仍要在此登记，
+    # 否则审计无从判断载荷能否满足装机阶段的引导请求。
+    cl_boot "$arch" || return 1
+    cl_lock_pre "$pkg" || return 1
+    cl_replay_pool "$work" || return 1
+    printf '%s\n' "$CL_POOL" >"${work}/mirror-root.txt"
+    : >"$log"
+    printf '## 离线重放 %s（%d 个包）\n' "$CL_LOCK" "${#CL_ARGS[@]}" >>"$log"
+    CL_XOPTS=(--setopt=install_weak_deps=0)
+    if ! cl_run "$work" "$arch" "$pkg" "$log"; then
+        CL_XOPTS=()
+        CL_STAGE="离线求解失败（${log##*/}）"
+        return 1
+    fi
+    CL_XOPTS=()
+    cl_replay_tail "$work" "$pkg"
 }
 
 # cl_index DIR —— 目录内 RPM 文件名进 CL_HAVE，供本节判定复用。
