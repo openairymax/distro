@@ -329,7 +329,7 @@ def hints() -> None:
         print("  " + paint(f"{cmd:<34} {desc}", "2"))
 
 
-def main() -> int:
+def _parser():
     parser = argparse.ArgumentParser(
         prog="airy-demo",
         description="Terminal overview of AirymaxOS identity and IPC capability",
@@ -338,7 +338,25 @@ def main() -> int:
     parser.add_argument("--no-sweep", action="store_true")
     parser.add_argument("--plain", action="store_true")
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
+    return parser
+
+
+def _bench(args):
+    good = greet()
+    argv = peer("airy-bench")
+    if not argv:
+        print(paint("  airy-bench 缺失，无法测量", "31"))
+        print(f"{MARK} status=degraded")
+        return None
+    state = {"cpu": "?", "rows": []}
+    good = bench(argv + ["--ops", str(args.ops)], state) and good
+    if not args.no_sweep:
+        sweep(state["cpu"])
+    return good
+
+
+def main() -> int:
+    args = _parser().parse_args()
 
     global COLOR
     if args.plain:
@@ -346,18 +364,9 @@ def main() -> int:
     if args.check:
         return selfcheck()
 
-    good = greet()
-    argv = peer("airy-bench")
-    if not argv:
-        print(paint("  airy-bench 缺失，无法测量", "31"))
-        print(f"{MARK} status=degraded")
+    good = _bench(args)
+    if good is None:
         return 1
-
-    state = {"cpu": "?", "rows": []}
-    good = bench(argv + ["--ops", str(args.ops)], state) and good
-    if not args.no_sweep:
-        sweep(state["cpu"])
-
     hints()
     print()
     rule()

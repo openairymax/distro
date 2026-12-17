@@ -147,15 +147,27 @@ def set_consoles(word: str, arch: str) -> str:
     return " ".join(kept + ['--append="%s"' % app])
 
 
-def proj_line(line: str, base: str, arch: str) -> str | None:
-    word = line.strip()
-    if not word or word.startswith("#"):
-        return line
-    words = shlex.split(word)
+def _proj_skip(word: str) -> bool:
+    return not word or word.startswith("#")
+
+
+def _proj_word(words: list[str], word: str, base: str,
+               arch: str) -> str | None:
     if words[0] == "url":
         return rewrite(word, "--url", base) + "\n"
     if words[0] == "bootloader":
         return set_consoles(word, arch) + "\n"
+    return None
+
+
+def proj_line(line: str, base: str, arch: str) -> str | None:
+    word = line.strip()
+    if _proj_skip(word):
+        return line
+    words = shlex.split(word)
+    got = _proj_word(words, word, base, arch)
+    if got is not None:
+        return got
     if words[0] == "repo" and opt(words, "--name") != VENDOR:
         return None
     return line

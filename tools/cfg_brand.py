@@ -494,13 +494,17 @@ def t_name(value: str, brand: tuple) -> str:
     return brand[2] if value.lower().startswith("openeuler-") else brand[0]
 
 
+def _fallback(new: str, old: str) -> str:
+    return new or old
+
+
 def t_val(key: str, value: str, brand: tuple) -> str:
     """返回品牌键改写后的值；非品牌键或已合规时原样返回。"""
     _name, ver, _slug, variant = brand
     if key == "version":
-        return ver or value
+        return _fallback(ver, value)
     if key == "variant":
-        return variant or value
+        return _fallback(variant, value)
     if key in ("family", "short"):
         return t_named(value, brand)
     if key == "name":

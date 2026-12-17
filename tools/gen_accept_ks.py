@@ -53,17 +53,24 @@ def stop_at(lines: list[str]) -> int | None:
     return pos
 
 
+def _pkg_mark(head: str, inside: bool, pos: int | None,
+              line_no: int) -> tuple[bool, int | None]:
+    if head.startswith("%packages"):
+        return True, line_no
+    if not inside:
+        return False, pos
+    if head.startswith("%"):
+        return False, pos
+    if head:
+        return True, line_no
+    return True, pos
+
+
 def pkg_at(lines: list[str]) -> int | None:
     pos = None
     inside = False
     for num, raw in enumerate(lines):
-        head = line_head(raw)
-        if head.startswith("%packages"):
-            inside, pos = True, num + 1
-        elif inside and head.startswith("%"):
-            inside = False
-        elif inside and head:
-            pos = num + 1
+        inside, pos = _pkg_mark(line_head(raw), inside, pos, num + 1)
     return pos
 
 

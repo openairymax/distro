@@ -257,19 +257,25 @@ def root_disk(root):
     return None, None
 
 
+def _cpu_row(line, model, count):
+    key, sep, value = line.partition(":")
+    if not sep:
+        return model, count
+    key = key.strip()
+    if key == "processor":
+        return model, count + 1
+    if key == "model name" and model is None:
+        return value.strip(), count
+    return model, count
+
+
 def cpu_info(root):
     """CPU 型号与在线核数；型号取 model name 首条，核数取 processor 计数。"""
     body = lines(txt(root / "proc/cpuinfo"))
     model = None
     count = 0
     for line in body:
-        key, sep, value = line.partition(":")
-        if not sep:
-            continue
-        if key.strip() == "processor":
-            count += 1
-        elif key.strip() == "model name" and model is None:
-            model = value.strip()
+        model, count = _cpu_row(line, model, count)
     return model, count or None
 
 
