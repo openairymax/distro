@@ -83,22 +83,38 @@ pc_ready()
 # 池里可能有清单根本不知道的文件：失败轮次回填过、或人工放过。它们同样会
 # 被 createrepo_c 索引成「正确」，所以索引之前必须整池自校验一遍，坏的
 # 删掉让 dnf 重新取。删的是字节，不是记录——下一轮仍按清单独自核对。
-pc_sweep()
+pc_sweep_prep()
 {
-    local pool="$1" rpm bad=0
-    [ -n "$pool" ] && [ -d "$pool" ] || return 0
+    local pool="$1"
+
+    if [ -z "${pool}" ] || [ ! -d "${pool}" ]; then
+        return 1
+    fi
     if ! pc_ready; then
         printf 'payload cache: 校验器缺失（%s），无法清扫\n' \
             "${CL_RPM:-rpm}" >&2
-        return 1
+        return 2
     fi
+    return 0
+}
+
+pc_sweep()
+{
+    local pool="$1" rpm bad=0 rc=0
+
+    pc_sweep_prep "${pool}" || rc=$?
+    case "${rc}" in
+    0) ;;
+    1) return 0 ;;
+    *) return 1 ;;
+    esac
     while IFS= read -r rpm; do
-        pc_sane "$rpm" && continue
-        rm -f "$rpm"
+        pc_sane "${rpm}" && continue
+        rm -f "${rpm}"
         printf 'payload cache: purge %s (digests bad)\n' "${rpm##*/}"
         bad=$((bad + 1))
-    done < <(find "$pool" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
-    [ "$bad" -eq 0 ] || printf 'payload cache: purged %d\n' "$bad"
+    done < <(find "${pool}" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
+    [ "${bad}" -eq 0 ] || printf 'payload cache: purged %d\n' "${bad}"
     return 0
 }
 
@@ -151,50 +167,78 @@ pc_entry()
 # 摘要相符的条目还要过一遍包自校验：相符只说明「与清单同字节」，而清单可能
 # 正是上一轮把坏字节钉成的锚点。证伪的条目同时从内存清单里剔除，否则本轮
 # 的漂移判定会继续拿它当基准，把重新下载的正确字节判成 AIRY-PAYLOAD-DRIFT。
-pc_seed()
+SEED_SUM=()
+SEED_BASE=()
+SEED_NEV=()
+
+seed_one()
 {
-    local pool="$1" lock="$2" base sum i hit=0 total bad=0 rc=0
-    local -a sum2=() base2=() nev2=()
-    pc_probe "$lock" "$pool" || return 1
-    total=${#PC_BASE[@]}
-    for i in "${!PC_BASE[@]}"; do
-        base="${PC_BASE[$i]}"
-        sum="${PC_SUM[$i]}"
-        rc=0
-        pc_entry "$pool" "$base" "$sum" || rc=$?
-        if [ "$rc" -eq 2 ]; then
-            bad=$((bad + 1))
-            continue
-        fi
-        sum2+=("$sum")
-        base2+=("$base")
-        nev2+=("${PC_NEV[$i]}")
-        [ "$rc" -eq 0 ] && hit=$((hit + 1))
-    done
-    if [ "${#base2[@]}" -gt 0 ]; then
-        PC_SUM=("${sum2[@]}")
-        PC_BASE=("${base2[@]}")
-        PC_NEV=("${nev2[@]}")
+    local pool="$1" i="$2" base="${PC_BASE[$2]}" sum="${PC_SUM[$2]}"
+    local rc=0
+
+    pc_entry "${pool}" "${base}" "${sum}" || rc=$?
+    case "${rc}" in
+    2) return 2 ;;
+    esac
+    SEED_SUM+=("${sum}")
+    SEED_BASE+=("${base}")
+    SEED_NEV+=("${PC_NEV[$i]}")
+    return "${rc}"
+}
+
+pc_seed_swap()
+{
+    if [ "${#SEED_BASE[@]}" -gt 0 ]; then
+        PC_SUM=("${SEED_SUM[@]}")
+        PC_BASE=("${SEED_BASE[@]}")
+        PC_NEV=("${SEED_NEV[@]}")
     else
         PC_SUM=()
         PC_BASE=()
         PC_NEV=()
     fi
-    printf 'payload cache: pool %d/%d verified\n' "$hit" "$total"
-    [ "$bad" -eq 0 ]
+}
+
+pc_seed()
+{
+    local pool="$1" lock="$2" i hit=0 total bad=0 rc=0
+
+    pc_probe "${lock}" "${pool}" || return 1
+    total=${#PC_BASE[@]}
+    SEED_SUM=()
+    SEED_BASE=()
+    SEED_NEV=()
+    for i in "${!PC_BASE[@]}"; do
+        rc=0
+        seed_one "${pool}" "${i}" || rc=$?
+        case "${rc}" in
+        2) bad=$((bad + 1)) ;;
+        0) hit=$((hit + 1)) ;;
+        esac
+    done
+    pc_seed_swap
+    printf 'payload cache: pool %d/%d verified\n' "${hit}" "${total}"
+    [ "${bad}" -eq 0 ]
 }
 
 # 本轮实际没走公网的比例：同名同字节才算命中。只比名字会把「池里有旧
 # 快照的同名包」也算成命中，读数虚高，掩盖真正需要优化的那一段。
+pc_same()
+{
+    local pool="$1" rpm="$2" base="$3"
+
+    [ -f "${pool}/${base}" ] && cmp -s "${rpm}" "${pool}/${base}"
+}
+
 pc_stat()
 {
     local pool="$1" dl="$2" rpm base n=0 hit=0
+
     [ -n "$pool" ] && [ -d "$dl" ] || return 0
     while IFS= read -r rpm; do
         n=$((n + 1))
         base="${rpm##*/}"
-        [ -f "${pool}/${base}" ] || continue
-        cmp -s "$rpm" "${pool}/${base}" || continue
+        pc_same "${pool}" "${rpm}" "${base}" || continue
         hit=$((hit + 1))
     done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
     [ "$n" -gt 0 ] || return 0
@@ -204,27 +248,44 @@ pc_stat()
 # pc_take POOL RPM SKIP —— 吸收单个包，返回 0 表示计入本轮。已在池中、
 # 空文件、命中跳过清单、摘要不合格都按未吸收处理，不打印汇总。
 # 硬链接失败退回复制，并把 PC_MODE 置为 copy 供汇总行说明本次方式。
+pc_skip()
+{
+    local base="$1" skip="$2"
+
+    if [ -n "${skip}" ]; then
+        # shellcheck disable=SC2254  # 跳过项是 glob，按 glob 匹配才是本意
+        case "${base}" in
+        ${skip}) return 0 ;;
+        esac
+    fi
+    return 1
+}
+
+pc_place()
+{
+    local rpm="$1" dst="$2"
+
+    if ln "${rpm}" "${dst}" 2>/dev/null; then
+        return 0
+    fi
+    cp -p "${rpm}" "${dst}" || return 1
+    PC_MODE=copy
+    return 0
+}
+
 pc_take()
 {
     local pool="$1" rpm="$2" skip="$3" base
 
     base="${rpm##*/}"
     [ -f "${pool}/${base}" ] && return 1
-    [ -s "$rpm" ] || return 1
-    if [ -n "$skip" ]; then
-        # shellcheck disable=SC2254  # 跳过项是 glob，按 glob 匹配才是本意
-        case "$base" in
-        $skip) return 1 ;;
-        esac
-    fi
-    if ! pc_sane "$rpm"; then
-        printf 'payload cache: skip %s (digests bad)\n' "$base" >&2
+    [ -s "${rpm}" ] || return 1
+    pc_skip "${base}" "${skip}" && return 1
+    if ! pc_sane "${rpm}"; then
+        printf 'payload cache: skip %s (digests bad)\n' "${base}" >&2
         return 1
     fi
-    ln "$rpm" "${pool}/${base}" 2>/dev/null && return 0
-    cp -p "$rpm" "${pool}/${base}" || return 1
-    PC_MODE=copy
-    return 0
+    pc_place "${rpm}" "${pool}/${base}" || return 1
 }
 
 # 通过审计的事务才回填：池的可信集合只扩大，不引入未经校验的字节。
@@ -241,27 +302,35 @@ pc_take()
 # 的唯一事实源是当轮的载荷目录。让旧构建留在池里，下一轮就以更低 cost 提供
 # 同名同 EVR 的旧字节，源码改了而发行号没动时，镜像会静默装上上一版的包
 # （run 41792595223 的解算记录：airymaxos-release 0.0.4-7 取自 airymax-pool）。
-pc_absorb()
+pc_absorb_prep()
 {
-    local pool="$1" dl="$2" skip="${3:-}" rpm kept=0
+    local pool="$1" dl="$2"
 
-    [ -n "$pool" ] && [ -d "$dl" ] || return 0
-    mkdir -p "$pool" || {
-        printf 'payload cache: 无法写入 %s，本轮不回填\n' "$pool" >&2
-        return 0
+    [ -n "${pool}" ] && [ -d "${dl}" ] || return 1
+    mkdir -p "${pool}" || {
+        printf 'payload cache: 无法写入 %s，本轮不回填\n' "${pool}" >&2
+        return 1
     }
     if ! pc_ready; then
         printf 'payload cache: 校验器缺失（%s），本轮不回填\n' \
             "${CL_RPM:-rpm}" >&2
-        return 0
+        return 1
     fi
+    return 0
+}
+
+pc_absorb()
+{
+    local pool="$1" dl="$2" skip="${3:-}" rpm kept=0
+
+    pc_absorb_prep "${pool}" "${dl}" || return 0
     PC_MODE='link'
     while IFS= read -r rpm; do
-        pc_take "$pool" "$rpm" "$skip" || continue
+        pc_take "${pool}" "${rpm}" "${skip}" || continue
         kept=$((kept + 1))
-    done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
-    [ "$kept" -gt 0 ] || return 0
-    printf 'payload cache: absorb %d (mode=%s)\n' "$kept" "$PC_MODE"
+    done < <(find "${dl}" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
+    [ "${kept}" -gt 0 ] || return 0
+    printf 'payload cache: absorb %d (mode=%s)\n' "${kept}" "${PC_MODE}"
 }
 
 # 本轮下载与清单逐包比对。自建包（载荷目录里已有同名文件）不参与：它们的

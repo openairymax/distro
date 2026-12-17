@@ -630,43 +630,66 @@ cl_swap()
     return 0
 }
 
+cl_beat()
+{
+    local dl="$1" el="$2" mark="$3"
+
+    if [ "${el}" -lt "${W_NEXT}" ]; then
+        return 0
+    fi
+    read -r W_N W_S <<<"$(cl_dlstat "${dl}")"
+    W_RATE="$(cl_rate "${el}" "${mark}" "${W_BT}" "${W_BMARK}" "${W_RATE}")"
+    printf 'closure: %s files=%s size=%sMiB elapsed=%ss rate=%sKiB/s\n' \
+        "$(cl_phase "${W_N}")" "${W_N}" "${W_S}" "${el}" "${W_RATE}"
+    W_BMARK="${mark}"
+    W_BT="${el}"
+    W_NEXT=$(( el + CL_BEAT ))
+}
+
+cl_sample()
+{
+    local log="$1" el="$2" mark="$3" pid="$4" rate
+
+    if cl_warm_due "${W_TBASE}" "${el}"; then
+        W_TBASE="${el}"
+        W_SBASE="${mark}"
+    fi
+    if ! cl_take_due "${W_TBASE}" "${el}"; then
+        return 1
+    fi
+    rate=$(( (mark - W_SBASE) / 1024 / (el - W_TBASE) ))
+    if cl_swap "${log}" "${el}" "${mark}" "${W_TBASE}" "${W_SBASE}" \
+        "${rate}" "${pid}"; then
+        return 0
+    fi
+    W_TBASE="${el}"
+    W_SBASE="${mark}"
+    return 1
+}
+
 cl_watch()
 {
     local work="$1" pid="$2" t0="$3" log="$4"
     local dl="${work}/dl" cache="${work}/root/var/cache/dnf"
-    local next=0 el n=0 s=0 mark prev="" quiet=0
-    local sbase=0 tbase=0 rate=0 bmark=0 bt=0
+    local el mark prev="" quiet=0
+
+    W_N=0 W_S=0 W_RATE=0 W_BMARK=0 W_BT=0 W_NEXT=0
+    W_TBASE=0 W_SBASE=0
     while kill -0 "$pid" 2>/dev/null; do
         sleep 1
         el=$(( $(date +%s) - t0 ))
         mark="$(cl_bytes "$dl" "$cache")"
-        if [ "$el" -ge "$next" ]; then
-            read -r n s <<<"$(cl_dlstat "$dl")"
-            rate="$(cl_rate "$el" "$mark" "$bt" "$bmark" "$rate")"
-            printf 'closure: %s files=%s size=%sMiB elapsed=%ss rate=%sKiB/s\n' \
-                "$(cl_phase "$n")" "$n" "$s" "$el" "$rate"
-            bmark=$mark
-            bt=$el
-            next=$(( el + CL_BEAT ))
-        fi
-        quiet="$(cl_quiet "$mark" "$prev" "$quiet")"
-        prev="$mark"
-        if cl_warm_due "$tbase" "$el"; then
-            tbase=$el
-            sbase=$mark
-        fi
-        if cl_take_due "$tbase" "$el"; then
-            rate=$(( (mark - sbase) / 1024 / (el - tbase) ))
-            if cl_swap "$log" "$el" "$mark" "$tbase" "$sbase" "$rate" "$pid"; then
-                return 0
-            fi
-            tbase=$el
-            sbase=$mark
-        fi
-        [ "$quiet" -lt "$CL_STALL" ] && continue
+        cl_beat "${dl}" "${el}" "${mark}"
+        quiet="$(cl_quiet "${mark}" "${prev}" "${quiet}")"
+        prev="${mark}"
+        cl_sample "${log}" "${el}" "${mark}" "${pid}"
+        case "$?" in
+        0) return 0 ;;
+        esac
+        [ "${quiet}" -lt "${CL_STALL}" ] && continue
         printf 'closure: 静默 %s 秒无落盘（files=%s size=%sMiB），判定挂死，终止本次求解\n' \
-            "$quiet" "$n" "$s" >&2
-        cl_kill "$pid"
+            "${quiet}" "${W_N}" "${W_S}" >&2
+        cl_kill "${pid}"
         CL_STALLED=1
         return 0
     done
@@ -770,31 +793,47 @@ cl_try()
 
 # 单根内的事务级重试：成功即返回 0；确定性故障（致命失败、无法在时限内
 # 收尾、求解挂死）只试一次，交给调用方换根，不在同一快照上空耗。
+cl_root_try()
+{
+    local work="$1" arch="$2" pkg="$3" log="$4" n="$5" label="$6"
+    local t0 pid rc=0
+
+    printf '\n## 求解尝试 %d 镜像根=%s\n' "${n}" "${label}" >>"${log}"
+    t0="$(date +%s)"
+    mkdir -p "${work}/dl"
+    cl_run "${work}" "${arch}" "${pkg}" "${log}" 1 &
+    pid=$!
+    cl_watch "${work}" "${pid}" "${t0}" "${log}"
+    wait "${pid}" || rc=$?
+    ROOT_EL=$(( $(date +%s) - t0 ))
+    return "${rc}"
+}
+
 cl_root()
 {
     local work="$1" arch="$2" pkg="$3" log="$4" label="$5"
-    local n=1 rc t0 pid
+    local n=1 rc=0
+
     while :; do
-        printf '\n## 求解尝试 %d 镜像根=%s\n' "$n" "$label" >>"$log"
-        t0="$(date +%s)"
-        mkdir -p "${work}/dl"
-        cl_run "$work" "$arch" "$pkg" "$log" 1 &
-        pid=$!
-        cl_watch "$work" "$pid" "$t0" "$log"
-        wait "$pid" && rc=0 || rc=$?
-        [ "$rc" -eq 0 ] && return 0
+        rc=0
+        cl_root_try "${work}" "${arch}" "${pkg}" "${log}" "${n}" \
+            "${label}" || rc=$?
+        if [ "${rc}" -eq 0 ]; then
+            return 0
+        fi
         # 未完成也把已校验的包收进缓存池：下一轮只在池外补缺，
         # 失败的次数不再等价于从零重来。
         pc_absorb "$CL_POOL" "${work}/dl" "$CL_OWN"
-        if cl_stop "${work}/dl" "$log" "$(( $(date +%s) - t0 ))" "$label"
-        then
+        if cl_stop "${work}/dl" "${log}" "${ROOT_EL}" "${label}"; then
             return 1
         fi
-        [ "$n" -lt "$CL_TRY" ] || return 1
+        if [ "${n}" -ge "${CL_TRY}" ]; then
+            return 1
+        fi
         printf 'closure: 镜像根 %s 第 %d 次求解未完成，%d 秒后重试\n' \
-            "$label" "$n" "$CL_WAIT" >&2
+            "${label}" "${n}" "${CL_WAIT}" >&2
         n=$((n + 1))
-        sleep "$CL_WAIT"
+        sleep "${CL_WAIT}"
     done
 }
 
@@ -835,35 +874,61 @@ cl_stop()
 # EVR 的旧构建，求解就会选它，而当轮源码反而进不了镜像（run 41792595223：
 # airymaxos-release 0.0.4-7 取自 airymax-pool）。因此池段带上 exclude，
 # 旧池里残留的自建包即使还在磁盘上也不参与求解。
-cl_pool_init()
+cl_pool_cnt()
 {
-    local cfg="$1" n
-    [ -n "$CL_POOL" ] || return 0
-    mkdir -p "$CL_POOL" || return 1
-    n="$(find "$CL_POOL" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null |
-        wc -l)"
-    [ "$n" -gt 0 ] || return 0
+    find "${CL_POOL}" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null | wc -l
+}
+
+cl_pool_repo()
+{
+    local cfg="$1"
+
+    createrepo_c --quiet --general-compress-type gz "${CL_POOL}" \
+        >/dev/null 2>&1 || return 1
+    {
+        printf '[airymax-pool]\nname=airymax-pool\n'
+        printf 'baseurl=file://%s\ncost=1\nenabled=1\ngpgcheck=0\n' "${CL_POOL}"
+        printf 'exclude=%s\nmetadata_expire=0\n' "${CL_OWN}"
+    } >"${cfg}"
+}
+
+cl_pool_prep()
+{
+    local n
+
+    [ -n "${CL_POOL}" ] || return 1
+    mkdir -p "${CL_POOL}" || return 2
+    n="$(cl_pool_cnt)"
+    if [ "${n}" -eq 0 ]; then
+        return 3
+    fi
     # 索引之前整池自校验：createrepo_c 的校验和取自池里那一份，先建索引就
     # 等于把截断包登记成「正确」，dnf 此后既不会重下也不会再校验。清单之外
     # 的池文件（失败轮次回填、人工放置）同样在清扫范围内。
-    if ! pc_sweep "$CL_POOL"; then
-        printf 'closure: 缓存池无法自校验，本轮不使用（%s）\n' "$CL_POOL" >&2
+    if ! pc_sweep "${CL_POOL}"; then
+        printf 'closure: 缓存池无法自校验，本轮不使用（%s）\n' "${CL_POOL}" >&2
+        return 3
+    fi
+    n="$(cl_pool_cnt)"
+    [ "${n}" -gt 0 ] || return 3
+    printf '%s' "${n}"
+}
+
+cl_pool_init()
+{
+    local cfg="$1" n rc=0
+
+    n="$(cl_pool_prep)" || rc=$?
+    case "${rc}" in
+    0) ;;
+    1|3) return 0 ;;
+    *) return 1 ;;
+    esac
+    if ! cl_pool_repo "${cfg}"; then
+        printf 'closure: 缓存池索引失败，本轮不使用（%s）\n' "${CL_POOL}" >&2
         return 0
     fi
-    n="$(find "$CL_POOL" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null |
-        wc -l)"
-    [ "$n" -gt 0 ] || return 0
-    if ! createrepo_c --quiet --general-compress-type gz "$CL_POOL" \
-        >/dev/null 2>&1; then
-        printf 'closure: 缓存池索引失败，本轮不使用（%s）\n' "$CL_POOL" >&2
-        return 0
-    fi
-    {
-        printf '[airymax-pool]\nname=airymax-pool\n'
-        printf 'baseurl=file://%s\ncost=1\nenabled=1\ngpgcheck=0\n' "$CL_POOL"
-        printf 'exclude=%s\nmetadata_expire=0\n' "$CL_OWN"
-    } >"$cfg"
-    printf 'closure: 缓存池 %s 个 RPM 参与求解（%s）\n' "$n" "$CL_POOL"
+    printf 'closure: 缓存池 %s 个 RPM 参与求解（%s）\n' "${n}" "${CL_POOL}"
     return 0
 }
 
@@ -996,24 +1061,43 @@ cl_pkg_ok()
     return 0
 }
 
+lock_ready()
+{
+    local lock="$1"
+
+    [ -n "${CL_POOL}" ] || return 1
+    pc_read "${lock}"
+}
+
+lock_take()
+{
+    local pkg="$1" base="$2" nev="$3" sum="$4"
+
+    if [ -z "${nev}" ]; then
+        return 2
+    fi
+    cl_pkg_ok "${pkg}" "${base}" "${sum}" || return 1
+    CL_ARGS+=("${nev}")
+    return 0
+}
+
 cl_lock_load()
 {
-    local lock="$1" pkg="$2" base nev i miss=0
+    local lock="$1" pkg="$2" base nev i miss=0 rc=0
 
-    [ -n "$CL_POOL" ] || return 1
-    pc_read "$lock" || return 1
+    lock_ready "${lock}" || return 1
     CL_ARGS=()
     for i in "${!PC_BASE[@]}"; do
         base="${PC_BASE[$i]}"
         nev="${PC_NEV[$i]}"
-        [ -n "$nev" ] || continue
-        cl_pkg_ok "$pkg" "$base" "${PC_SUM[$i]}" || {
-            miss=$((miss + 1))
-            continue
-        }
-        CL_ARGS+=("$nev")
+        rc=0
+        lock_take "${pkg}" "${base}" "${nev}" "${PC_SUM[$i]}" || rc=$?
+        case "${rc}" in
+        0|2) ;;
+        *) miss=$((miss + 1)) ;;
+        esac
     done
-    [ "$miss" -eq 0 ] && [ "${#CL_ARGS[@]}" -gt 0 ]
+    [ "${miss}" -eq 0 ] && [ "${#CL_ARGS[@]}" -gt 0 ]
 }
 
 # 重放前置：清单必须存在且与池逐项吻合。「清单还没生成」与「清单与池不
@@ -1246,6 +1330,17 @@ cl_fetch_absorb()
     rm -rf "${work}/root" "${work}/dl"
 }
 
+closure_online()
+{
+    local ks="$1" arch="$2" pkg="$3" work="$4" log="$5"
+
+    cl_fetch_solve "${ks}" "${arch}" "${work}" &&
+        cl_try "${ks}" "${arch}" "${pkg}" "${work}" "${log}" &&
+        cl_harvest "${work}/dl" "${pkg}" &&
+        cl_has_dl "${work}" &&
+        cl_audit "${work}/dl" "${pkg}"
+}
+
 closure_fetch()
 {
     local ks="$1" arch="$2" pkg="$3" work="$4" log="$5"
@@ -1257,10 +1352,6 @@ closure_fetch()
         return 0
     fi
     printf 'closure: 未命中离线重放（%s），转在线求解\n' "$CL_STAGE" >&2
-    cl_fetch_solve "$ks" "$arch" "$work" || return 1
-    cl_try "$ks" "$arch" "$pkg" "$work" "$log" || return 1
-    cl_harvest "${work}/dl" "$pkg" || return 1
-    cl_has_dl "$work" || return 1
-    cl_audit "${work}/dl" "$pkg" || return 1
-    cl_fetch_absorb "$work" "$pkg"
+    closure_online "${ks}" "${arch}" "${pkg}" "${work}" "${log}" || return 1
+    cl_fetch_absorb "${work}" "${pkg}"
 }
