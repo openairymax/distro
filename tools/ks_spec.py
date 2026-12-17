@@ -201,23 +201,33 @@ def pkg_row(word: str) -> tuple[str, str] | None:
     return ("install", word)
 
 
+def _pkg_enter(inside: bool) -> bool:
+    if inside:
+        raise ValueError("嵌套 %packages")
+    return True
+
+
+def _pkg_line(word: str, rows: list[tuple[str, str]]) -> bool:
+    if word == "%end":
+        return False
+    row = pkg_row(word)
+    if row is not None:
+        rows.append(row)
+    return True
+
+
 def pkgs(text: str) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     inside = False
     for line in text.splitlines():
         word = line.strip()
         if word.startswith("%packages"):
-            if inside:
-                raise ValueError("嵌套 %packages")
-            inside = True
+            inside = _pkg_enter(inside)
             continue
         if not inside:
             continue
-        if word == "%end":
+        if not _pkg_line(word, rows):
             return rows
-        row = pkg_row(word)
-        if row is not None:
-            rows.append(row)
     if inside:
         raise ValueError("%packages 缺少 %end")
     return rows
@@ -259,6 +269,16 @@ def _refs(node: ET.Element) -> list[str]:
             for ref in _kids(lst, "groupid") if ref.text and ref.text.strip()]
 
 
+def _grp_reqs(node: ET.Element) -> list[ET.Element]:
+    return [req for lst in _kids(node, "packagelist")
+            for req in _kids(lst, "packagereq")]
+
+
+def _grp_rows(reqs: list[ET.Element]) -> list[tuple[str, str]]:
+    return [(req.get("type") or "default", (req.text or "").strip())
+            for req in reqs]
+
+
 def grp_members(root: ET.Element) -> dict[str, list[tuple[str, str]]]:
     """组内成员及类型；类型缺省按 default 计（comps DTD 的默认值）。"""
     out: dict[str, list[tuple[str, str]]] = {}
@@ -266,10 +286,7 @@ def grp_members(root: ET.Element) -> dict[str, list[tuple[str, str]]]:
         gid = _text(node, "id")
         if not gid:
             raise ValueError("comps 包组缺少 id")
-        reqs = [req for lst in _kids(node, "packagelist")
-                for req in _kids(lst, "packagereq")]
-        out[gid] = [(req.get("type") or "default", (req.text or "").strip())
-                    for req in reqs]
+        out[gid] = _grp_rows(_grp_reqs(node))
     return out
 
 

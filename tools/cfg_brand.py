@@ -438,6 +438,17 @@ def i_defmark(lines, blk):
     return out, f"{name} (menu default)"
 
 
+def i_mark(out, blk):
+    if not any(MDEF_RE.match(line) for line in out):
+        return out, None
+    return i_defmark(out, blk)
+
+
+def iso_tail(old, blk, title, mark):
+    dflt = dmove(old, f"default={blk[2]}", title)
+    return "；".join(x for x in (dflt, mark) if x) or None
+
+
 def isolinux(lines, product, _variant):
     """isolinux 改写计划；缺安装项返回 None。"""
     blk = i_install(lines, i_blocks(lines))
@@ -450,11 +461,8 @@ def isolinux(lines, product, _variant):
     changes += serial + helps + ([wait] if wait else [])
     title = i_title(lines, blk, product)
     out, old = i_default(out, blk[2])
-    mark = None
-    if any(MDEF_RE.match(line) for line in out):
-        out, mark = i_defmark(out, blk)
-    dflt = dmove(old, f"default={blk[2]}", title)
-    return out, changes, "；".join(x for x in (dflt, mark) if x) or None
+    out, mark = i_mark(out, blk)
+    return out, changes, iso_tail(old, blk, title, mark)
 
 
 def detect(lines):

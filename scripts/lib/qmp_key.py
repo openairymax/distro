@@ -36,13 +36,16 @@ def fail(code, msg):
     return code
 
 
+def _key_ok(key: str) -> bool:
+    return len(key) == 1 and (key.isdigit() or key.islower() and key.isalpha())
+
+
 def parse(argv):
     if len(argv) != 4:
         return None
     sock, log, keys, deadline = argv
     names = keys.split(",")
-    if not all(len(k) == 1 and (k.isdigit() or k.islower() and k.isalpha())
-               for k in names):
+    if not all(_key_ok(key) for key in names):
         return None
     try:
         until = float(deadline)
