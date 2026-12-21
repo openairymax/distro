@@ -127,22 +127,34 @@ def step(sock, log, names, until):
     return rc
 
 
-def main(argv):
-    parsed = parse(argv)
-    if parsed is None:
-        return fail(5, "参数不合法")
-    path, log, names, until = parsed
+def _open(path, until):
     sock = connect(path, until)
     if sock is None:
-        return fail(1, f"连不上 {path}")
+        return None, f"连不上 {path}"
     if not handshake(sock):
-        return fail(1, f"QMP 握手失败: {path}")
+        sock.close()
+        return None, f"QMP 握手失败: {path}"
+    return sock, None
+
+
+def _loop(sock, log, names, until):
     while True:
         rc = step(sock, log, names, until)
         if rc is not None:
             sock.close()
             return rc
         time.sleep(RETRY)
+
+
+def main(argv):
+    parsed = parse(argv)
+    if parsed is None:
+        return fail(5, "参数不合法")
+    path, log, names, until = parsed
+    sock, err = _open(path, until)
+    if sock is None:
+        return fail(1, err)
+    return _loop(sock, log, names, until)
 
 
 if __name__ == "__main__":

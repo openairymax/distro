@@ -418,13 +418,17 @@ def main():
     led, want = got
     if args.docs:
         check_docs(args.docs, present_of(led), out)
+    return _emit_out(out, len(present_of(led)), len(want))
+
+
+def _emit_out(out, total, defaults):
     for line in out:
         sys.stderr.write("%s\n" % line)
     if out:
         sys.stderr.write("ukui-lock: %d 项失败\n" % len(out))
         return 1
     say("台账 %d 组件，默认安装集 %d 项与冻结输入同源"
-        % (len(present_of(led)), len(want)))
+        % (total, defaults))
     return 0
 
 

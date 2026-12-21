@@ -254,26 +254,33 @@ uniq_specs()
     SPECS=("${keep[@]}")
 }
 
+_src_scan()
+{
+    [ -d "$2" ] || return 0
+    find "$2" \( -name .git -prune \) -o \
+        \( -type f -name "$1" -print \) | sort
+}
+
+_src_one()
+{
+    local name="$1"
+    shift
+    if [ "$#" -ne 1 ]; then
+        die "${E_INVAL}" "Source 命中多处: $name（$*）"
+    fi
+}
+
 find_src()
 {
-    local name="$1" dir hit
-    local hits=()
+    local name="$1" dir
+    local -a hits=()
     shift
     for dir in "$@"; do
-        if [ ! -d "$dir" ]; then
-            continue
-        fi
-        hits=()
-        while IFS= read -r hit; do
-            hits+=("$hit")
-        done < <(find "$dir" \( -name .git -prune \) -o \
-            \( -type f -name "$name" -print \) | sort)
+        mapfile -t hits < <(_src_scan "$name" "$dir")
         if [ "${#hits[@]}" -eq 0 ]; then
             continue
         fi
-        if [ "${#hits[@]}" -ne 1 ]; then
-            die "${E_INVAL}" "Source 命中多处: $name（${hits[*]}）"
-        fi
+        _src_one "$name" "${hits[@]}"
         printf '%s\n' "${hits[0]}"
         return 0
     done

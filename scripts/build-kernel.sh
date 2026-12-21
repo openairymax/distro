@@ -122,20 +122,25 @@ check_cross()
     esac
 }
 
-check_kdir()
+_kdir_git()
 {
     local top inside
+    top="$(git -C "$KDIR" rev-parse --show-toplevel 2>/dev/null || true)"
+    [ "$top" = "$KDIR" ] ||
+        die "${E_INVAL}" "内核源码树必须是仓库根目录: ${KDIR}"
+    inside="$(git -C "$KDIR" rev-parse --verify HEAD 2>/dev/null || true)"
+    [ -n "$inside" ] || die "${E_INVAL}" "内核源码树没有提交: ${KDIR}"
+}
+
+check_kdir()
+{
     if [ -z "$KDIR" ]; then
         KDIR="${DISTRO_ROOT}/../kernel"
     fi
     [ -d "$KDIR" ] || die "${E_INVAL}" "内核源码树不存在: ${KDIR}"
     KDIR="$(cd "$KDIR" && pwd -P)"
     [ -f "${KDIR}/Makefile" ] || die "${E_INVAL}" "缺少内核 Makefile: ${KDIR}"
-    top="$(git -C "$KDIR" rev-parse --show-toplevel 2>/dev/null || true)"
-    [ "$top" = "$KDIR" ] ||
-        die "${E_INVAL}" "内核源码树必须是仓库根目录: ${KDIR}"
-    inside="$(git -C "$KDIR" rev-parse --verify HEAD 2>/dev/null || true)"
-    [ -n "$inside" ] || die "${E_INVAL}" "内核源码树没有提交: ${KDIR}"
+    _kdir_git
 }
 
 check_tree()

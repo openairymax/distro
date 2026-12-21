@@ -132,13 +132,18 @@ check_src()
 
 # 分区参数只校验非空：具体形态要到 derive 阶段才随 ks 一起解释，
 # 此处过早判定会把合法写法（分区号 / 完整节点名）判成错误。
+_need_opt()
+{
+    [ -n "$1" ] || die "${E_INVAL}" "$2 必填"
+}
+
 check_layout()
 {
-    [ -n "$DISK" ] || die "${E_INVAL}" "--disk 必填"
-    [ -n "$ESP" ] || die "${E_INVAL}" "--esp 必填"
-    [ -n "$BOOT" ] || die "${E_INVAL}" "--boot 必填"
-    [ -n "$SWAP" ] || die "${E_INVAL}" "--swap 必填"
-    [ -n "$ROOT" ] || die "${E_INVAL}" "--root 必填"
+    _need_opt "$DISK" "--disk"
+    _need_opt "$ESP" "--esp"
+    _need_opt "$BOOT" "--boot"
+    _need_opt "$SWAP" "--swap"
+    _need_opt "$ROOT" "--root"
 }
 
 check_secrets()
