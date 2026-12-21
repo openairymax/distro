@@ -103,15 +103,21 @@ card_out()
 # probe — 一次扫描给出判定：`kms <驱动名>` 或 `gap <缺口>`。
 # 缺口取值：no-kms（没有真实 KMS 卡）、no-output（有卡但无已连接输出）、
 # no-mode（已连接但模式表为空）。
+_kms_card() {
+    local card="$1"
+
+    case "${card##*/}" in
+    *-*) return 1 ;;
+    esac
+    [ -d "${card}" ]
+}
+
 probe()
 {
     local card drv seen=""
 
     for card in "${DRM}"/card[0-9]*; do
-        [ -d "${card}" ] || continue
-        case "${card##*/}" in
-        *-*) continue ;;
-        esac
+        _kms_card "${card}" || continue
         drv=$(driver_of "${card}") || continue
         seen=no-output
         card_out "${card}" "${drv}" && return 0

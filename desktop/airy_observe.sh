@@ -112,15 +112,23 @@ is_pos() {
     [ "$1" -gt 0 ]
 }
 
+_rt_count() {
+    local root="$1" s v n=0
+
+    for s in $SLICES; do
+        v=$(cat "$root/$s/cpu.rt_runtime_us" 2>/dev/null)
+        is_pos "$v" && n=$((n + 1))
+    done
+    printf '%s' "$n"
+}
+
 rt_budget() {
+    local f root applied
+
     for f in /sys/fs/cgroup/*/cpu.rt_runtime_us; do
         [ -f "$f" ] || continue
         root=${f%/*}
-        applied=0
-        for s in $SLICES; do
-            v=$(cat "$root/$s/cpu.rt_runtime_us" 2>/dev/null)
-            is_pos "$v" && applied=$((applied + 1))
-        done
+        applied=$(_rt_count "$root")
         case $applied in
         0) printf 'absent' ;;
         [1-3]) printf 'partial' ;;

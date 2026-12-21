@@ -125,7 +125,21 @@ x11grab_ready() {
         awk '$2 == "x11grab" { found = 1 } END { exit !found }'
 }
 
+_report_sess() {
+    if airy_sess_env; then
+        say "check session=${DISPLAY}"
+        say "check xauthority=${XAUTHORITY}"
+        size=$(screen_size)
+        say "check display=${size}"
+        [ "$size" != absent ]
+    else
+        say 'check session=absent'
+        return 1
+    fi
+}
+
 check_report() {
+    local size
     status=ok
     ver=$(ffmpeg -version 2>/dev/null |
         sed -n '1s/^ffmpeg version \([^ ]*\).*/\1/p')
@@ -137,14 +151,7 @@ check_report() {
         say 'check x11grab=absent'
         status=degraded
     fi
-    if airy_sess_env; then
-        say "check session=${DISPLAY}"
-        say "check xauthority=${XAUTHORITY}"
-        size=$(screen_size)
-        say "check display=${size}"
-        [ "$size" != absent ] || status=degraded
-    else
-        say 'check session=absent'
+    if ! _report_sess; then
         status=degraded
     fi
     src=$(audio_sink)

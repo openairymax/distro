@@ -67,19 +67,28 @@ init_one()
     say "card=${idx} action=init result=ok rc=${rc}"
 }
 
+_init_all()
+{
+    local list="$1" idx cnt=0 err=0
+
+    for idx in ${list}; do
+        cnt=$((cnt + 1))
+        init_one "${idx}" || err=1
+    done
+    printf -v "$2" '%s' "${cnt}"
+    printf -v "$3" '%s' "${err}"
+}
+
 main()
 {
-    local idx list n=0 bad=0
+    local list n bad
 
     list=$(cards)
     if [ -z "${list}" ]; then
         say 'result=absent cards=0'
         return 0
     fi
-    for idx in ${list}; do
-        n=$((n + 1))
-        init_one "${idx}" || bad=1
-    done
+    _init_all "${list}" n bad
     if [ "${bad}" -ne 0 ]; then
         warn "result=failed cards=${n}"
         return 1

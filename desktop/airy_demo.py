@@ -144,6 +144,27 @@ def stream(argv: list, mark: str, sink) -> bool:
     return rc == 0
 
 
+def _norm(keys, space) -> None:
+    for key in keys:
+        val = space.get(key, "absent").strip('"')
+        if key == "mem.total_kb":
+            val = _gib(val)
+        space[key] = val
+
+
+def _pair(keys, i, space) -> str:
+    cell = f"  {paint(f'{keys[i]:<15}', '2')} {clip(space[keys[i]], 24):<24}"
+    if i + 1 < len(keys):
+        left = clip(space[keys[i + 1]], 24)
+        cell += f" {paint(f'{keys[i + 1]:<15}', '2')} {left}"
+    return cell
+
+
+def _pairs(keys, space) -> None:
+    for i in range(0, len(keys), 2):
+        print(_pair(keys, i, space))
+
+
 def greet() -> bool:
     argv = peer("airy-observe")
     if not argv:
@@ -156,18 +177,8 @@ def greet() -> bool:
 
     stream(argv, OB_MARK, sock)
     title("身份与品牌")
-    keys = KEYS
-    for key in keys:
-        val = space.get(key, "absent").strip('"')
-        if key == "mem.total_kb":
-            val = _gib(val)
-        space[key] = val
-    for i in range(0, len(keys), 2):
-        cell = f"  {paint(f'{keys[i]:<15}', '2')} {clip(space[keys[i]], 24):<24}"
-        if i + 1 < len(keys):
-            left = clip(space[keys[i + 1]], 24)
-            cell += f" {paint(f'{keys[i + 1]:<15}', '2')} {left}"
-        print(cell)
+    _norm(KEYS, space)
+    _pairs(KEYS, space)
     # 身份按取值判定，不按字段是否存在判定：观察点少了某个展示项只能说明
     # 这一行没显示，不能说明这台机器不是 AirymaxOS。判据只认 os.id 与发
     # 行标识是否一致，其余字段缺了就缺了，屏幕上照实显示 absent。

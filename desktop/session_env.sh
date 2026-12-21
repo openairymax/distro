@@ -67,9 +67,13 @@ airy_x_socket() {
 }
 
 # 对外入口：成功后导出 DISPLAY 与 XAUTHORITY，两者互为配套，不单独导出。
+_sess_ok() {
+    [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] &&
+        [ -r "${XAUTHORITY}" ]
+}
+
 airy_sess_env() {
-    if [ -n "${DISPLAY:-}" ] && [ -n "${XAUTHORITY:-}" ] &&
-        [ -r "${XAUTHORITY}" ]; then
+    if _sess_ok; then
         airy_display=$DISPLAY
         airy_xauthority=$XAUTHORITY
     elif ! airy_sess_id; then
