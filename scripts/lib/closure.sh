@@ -226,20 +226,27 @@ cl_base()
 # 改写基准 = 配方第一条非 file:// 源所落在的那个镜像根。它只取决于配方
 # 与镜像表的成员关系，与行序无关，因此探测怎么重排都不影响改写结果；
 # 一条也命中不了（第三方根、纯离线配方）时留空，表示不改写。
+cl_mirror_of()
+{
+    local base="$1" root
+
+    for root in "${CL_MIRRORS[@]}"; do
+        case "$base" in
+        "${root}"/*) printf '%s' "$root"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
 cl_canon()
 {
-    local name base cost root
+    local name base cost
     CL_CANON=""
     while IFS=$'\t' read -r name base cost; do
         case "$base" in
         file://*|"") continue ;;
         esac
-        for root in "${CL_MIRRORS[@]}"; do
-            case "$base" in
-            "${root}"/*) CL_CANON="$root" ;;
-            esac
-            [ -n "$CL_CANON" ] && break
-        done
+        CL_CANON="$(cl_mirror_of "$base")"
         return 0
     done < <(python3 "$CL_SPEC" repos --skip-file "$1")
     return 0
@@ -395,10 +402,9 @@ cl_keep_specs()
 
 # cl_excl —— 排除项汇总：结果进 CL_EXCLS（供固件作用域核验）与
 # CL_EXCL_ARG（合并后的单条 --exclude 参数，空表示无）。
-cl_excl()
+cl_excl_specs()
 {
-    local spec glob list
-    local -a excl=()
+    local spec
 
     for spec in "${CL_EXCL[@]}"; do
         # 配方的 release 排除项是为了避免与自建的 airymaxos-release 争用
@@ -410,8 +416,16 @@ cl_excl()
             *release*) continue ;;
             esac
         fi
-        excl+=("$spec")
+        printf '%s\n' "$spec"
     done
+}
+
+cl_excl()
+{
+    local glob list
+    local -a excl=()
+
+    mapfile -t excl < <(cl_excl_specs)
     # 排除项合并成一条 --exclude：dnf 对多次出现的 --exclude 只认最后一条，
     # 分开发会把配方自带的排除项丢掉。
     # shellcheck disable=SC2086  # 跳过项按空白切分
@@ -455,6 +469,15 @@ cl_have()
 # cl_scope_add —— 固件作用域补齐（FW-02）。播种模式下自建包尚未产出，点名
 # 会直接无解，故跳过项仍然生效；产品模式下则相反——作用域包必须留在事务
 # 里，被排除项命中按契约违约处理，不静默放行。
+cl_scope_one()
+{
+    local scope="$1"
+
+    cl_skip "$scope" && return 0
+    cl_veto "$scope" || return 1
+    cl_have "$scope" || CL_ARGS+=("$scope")
+}
+
 cl_scope_add()
 {
     local scope
@@ -466,9 +489,7 @@ cl_scope_add()
         return 1
     fi
     for scope in "${scope_pkgs[@]}"; do
-        cl_skip "$scope" && continue
-        cl_veto "$scope" || return 1
-        cl_have "$scope" || CL_ARGS+=("$scope")
+        cl_scope_one "$scope" || return 1
     done
 }
 
@@ -812,13 +833,11 @@ cl_root_try()
 cl_root()
 {
     local work="$1" arch="$2" pkg="$3" log="$4" label="$5"
-    local n=1 rc=0
+    local n=1
 
     while :; do
-        rc=0
-        cl_root_try "${work}" "${arch}" "${pkg}" "${log}" "${n}" \
-            "${label}" || rc=$?
-        if [ "${rc}" -eq 0 ]; then
+        if cl_root_try "${work}" "${arch}" "${pkg}" "${log}" "${n}" \
+            "${label}"; then
             return 0
         fi
         # 未完成也把已校验的包收进缓存池：下一轮只在池外补缺，
@@ -892,26 +911,31 @@ cl_pool_repo()
     } >"${cfg}"
 }
 
-cl_pool_prep()
+cl_pool_ready()
 {
     local n
 
-    [ -n "${CL_POOL}" ] || return 1
-    mkdir -p "${CL_POOL}" || return 2
     n="$(cl_pool_cnt)"
     if [ "${n}" -eq 0 ]; then
-        return 3
+        return 1
     fi
     # 索引之前整池自校验：createrepo_c 的校验和取自池里那一份，先建索引就
     # 等于把截断包登记成「正确」，dnf 此后既不会重下也不会再校验。清单之外
     # 的池文件（失败轮次回填、人工放置）同样在清扫范围内。
     if ! pc_sweep "${CL_POOL}"; then
         printf 'closure: 缓存池无法自校验，本轮不使用（%s）\n' "${CL_POOL}" >&2
-        return 3
+        return 1
     fi
     n="$(cl_pool_cnt)"
-    [ "${n}" -gt 0 ] || return 3
+    [ "${n}" -gt 0 ] || return 1
     printf '%s' "${n}"
+}
+
+cl_pool_prep()
+{
+    [ -n "${CL_POOL}" ] || return 1
+    mkdir -p "${CL_POOL}" || return 2
+    cl_pool_ready || return 3
 }
 
 cl_pool_init()
@@ -1031,18 +1055,10 @@ cl_lock_write()
 #
 # 单项核对独立成 cl_pkg_ok：三种缺项各带一句可归因的说明，摊回循环里会
 # 让「跳过这一项」与「这一项为什么不合格」两件事叠在同一层判定上。
-cl_pkg_ok()
+cl_pool_check()
 {
-    local pkg="$1" base="$2" sum="$3"
+    local base="$1" sum="$2"
 
-    # shellcheck disable=SC2254  # CL_OWN 是 glob，按 glob 匹配才是本意
-    case "$base" in
-    $CL_OWN)
-        [ -f "${pkg}/${base}" ] && return 0
-        printf 'closure: 载荷缺 %s\n' "$base" >&2
-        return 1
-        ;;
-    esac
     if [ ! -f "${CL_POOL}/${base}" ]; then
         printf 'closure: 池缺 %s\n' "$base" >&2
         return 1
@@ -1059,6 +1075,21 @@ cl_pkg_ok()
         return 1
     fi
     return 0
+}
+
+cl_pkg_ok()
+{
+    local pkg="$1" base="$2" sum="$3"
+
+    # shellcheck disable=SC2254  # CL_OWN 是 glob，按 glob 匹配才是本意
+    case "$base" in
+    $CL_OWN)
+        [ -f "${pkg}/${base}" ] && return 0
+        printf 'closure: 载荷缺 %s\n' "$base" >&2
+        return 1
+        ;;
+    esac
+    cl_pool_check "$base" "$sum"
 }
 
 lock_ready()
@@ -1081,21 +1112,28 @@ lock_take()
     return 0
 }
 
+cl_lock_one()
+{
+    local pkg="$1" base="$2" nev="$3" sum="$4" rc=0
+
+    lock_take "${pkg}" "${base}" "${nev}" "${sum}" || rc=$?
+    case "${rc}" in
+    0|2) return 0 ;;
+    esac
+    return 1
+}
+
 cl_lock_load()
 {
-    local lock="$1" pkg="$2" base nev i miss=0 rc=0
+    local lock="$1" pkg="$2" base nev i miss=0
 
     lock_ready "${lock}" || return 1
     CL_ARGS=()
     for i in "${!PC_BASE[@]}"; do
         base="${PC_BASE[$i]}"
         nev="${PC_NEV[$i]}"
-        rc=0
-        lock_take "${pkg}" "${base}" "${nev}" "${PC_SUM[$i]}" || rc=$?
-        case "${rc}" in
-        0|2) ;;
-        *) miss=$((miss + 1)) ;;
-        esac
+        cl_lock_one "${pkg}" "${base}" "${nev}" "${PC_SUM[$i]}" || \
+            miss=$((miss + 1))
     done
     [ "${miss}" -eq 0 ] && [ "${#CL_ARGS[@]}" -gt 0 ]
 }
@@ -1210,29 +1248,62 @@ cl_provs()
 
 # cl_miss DIR NAME... —— 打印载荷不能满足的请求名（每行一个）。请求名可能
 # 是虚拟名，因此「文件名命中」与「被某个包的 Provides 命中」同等成立。
-cl_miss()
+cl_prov_has()
+{
+    local prov="$1" want="$2"
+
+    case $'\n'"${prov}"$'\n' in
+    *$'\n'"${want}"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+
+cl_miss_each()
 {
     local dir="$1" want prov=""
     shift
-    cl_index "$dir" || {
-        printf '%s\n' "$@"
-        return 0
-    }
+
     for want in "$@"; do
-        cl_name "$want" && continue
-        [ -n "$prov" ] || prov="$(cl_provs "$dir")"
-        case $'\n'"${prov}"$'\n' in
-        *$'\n'"${want}"$'\n'*) continue ;;
-        esac
+        if cl_name "$want"; then
+            continue
+        fi
+        if [ -z "${prov}" ]; then
+            prov="$(cl_provs "$dir")"
+        fi
+        cl_prov_has "${prov}" "${want}" && continue
         printf '%s\n' "$want"
     done
+}
+
+cl_miss()
+{
+    local dir="$1"
+    shift
+    if ! cl_index "$dir"; then
+        printf '%s\n' "$@"
+        return 0
+    fi
+    cl_miss_each "$dir" "$@"
     return 0
+}
+
+cl_boot_check()
+{
+    local pkg="$1"
+    local -a want=()
+
+    # 引导链是装机阶段才点的名，任何 %packages 里都看不到它；少一个也照样
+    # 能组装出 ISO，失败会推迟到装机现场的交互确认上（run 41792595223）。
+    mapfile -t want < <(cl_miss "$pkg" "${CL_BOOT[@]}")
+    if [ "${#want[@]}" -gt 0 ]; then
+        printf 'closure: 载荷无法满足引导请求 %s\n' "${want[*]}" >&2
+        return 1
+    fi
 }
 
 cl_audit()
 {
     local dl="$1" pkg="$2" rpm base lack=0
-    local -a want=()
     while IFS= read -r rpm; do
         base="$(basename "$rpm")"
         if [ ! -f "${pkg}/${base}" ]; then
@@ -1241,13 +1312,7 @@ cl_audit()
         fi
     done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm')
     [ "$lack" -eq 0 ] || return 1
-    # 引导链是装机阶段才点的名，任何 %packages 里都看不到它；少一个也照样
-    # 能组装出 ISO，失败会推迟到装机现场的交互确认上（run 41792595223）。
-    mapfile -t want < <(cl_miss "$pkg" "${CL_BOOT[@]}")
-    if [ "${#want[@]}" -gt 0 ]; then
-        printf 'closure: 载荷无法满足引导请求 %s\n' "${want[*]}" >&2
-        return 1
-    fi
+    cl_boot_check "$pkg"
 }
 
 # cl_fetch_replay ARCH PKG WORK LOG —— 池与清单吻合就先离线重放：跨境链路对

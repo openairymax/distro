@@ -15,18 +15,26 @@
 OUTLIB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 readonly OUTLIB_ROOT
 
+src_git_top()
+{
+    local top="$1" parent
+
+    while [ -n "$top" ]; do
+        parent="$(git -C "$top" rev-parse \
+            --show-superproject-working-tree 2>/dev/null || true)"
+        [ -n "$parent" ] || break
+        top="$parent"
+    done
+    printf '%s' "$top"
+}
+
 src_root()
 {
-    local top="" parent=""
+    local top=""
     if command -v git >/dev/null 2>&1; then
         top="$(git -C "${OUTLIB_ROOT}" rev-parse \
             --show-toplevel 2>/dev/null || true)"
-        while [ -n "$top" ]; do
-            parent="$(git -C "$top" rev-parse \
-                --show-superproject-working-tree 2>/dev/null || true)"
-            [ -n "$parent" ] || break
-            top="$parent"
-        done
+        top="$(src_git_top "$top")"
     fi
     # 未在检出区时只把工具树自身当源码区：退到上两级会把 /var/tmp 这类
     # 正常产物目录判成源码区，现场用解包后的工具树装机必然被拒。
@@ -36,9 +44,10 @@ src_root()
     (cd "$top" && pwd -P)
 }
 
-out_guard()
+out_norm()
 {
-    local prog="$1" out="$2" parent name abs src
+    local prog="$1" out="$2" parent name
+
     if [ -z "$out" ]; then
         printf '%s: --out 必填\n' "$prog" >&2
         exit 5
@@ -55,18 +64,25 @@ out_guard()
         printf '%s: 输出目录的父目录不存在: %s\n' "$prog" "$parent" >&2
         exit 5
     fi
-    abs="$(cd "$parent" && pwd -P)/${name}"
+    OUT_ABS="$(cd "$parent" && pwd -P)/${name}"
+}
+
+out_guard()
+{
+    local prog="$1" out="$2" src
+
+    out_norm "$prog" "$out"
     src="$(src_root)"
-    case "${abs}/" in
+    case "${OUT_ABS}/" in
     "${src}"/*)
         printf '%s: 输出目录位于源码区（%s），禁止在源码区构建: %s\n' \
-            "$prog" "$src" "$abs" >&2
+            "$prog" "$src" "$OUT_ABS" >&2
         exit 5
         ;;
     esac
-    if ! mkdir -p "$abs"; then
-        printf '%s: 无法创建产物目录: %s\n' "$prog" "$abs" >&2
+    if ! mkdir -p "$OUT_ABS"; then
+        printf '%s: 无法创建产物目录: %s\n' "$prog" "$OUT_ABS" >&2
         exit 6
     fi
-    printf '%s\n' "$abs"
+    printf '%s\n' "$OUT_ABS"
 }

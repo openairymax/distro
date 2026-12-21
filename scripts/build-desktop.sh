@@ -176,12 +176,17 @@ check_args()
     chk_add
 }
 
-chk_base()
+chk_base_iso()
 {
     if [ "$CLOSURE_ONLY" -eq 0 ]; then
         [ -n "$BASE" ] || die "${E_INVAL}" "--iso 必填"
         [ -f "$BASE" ] || die "${E_INVAL}" "基础 ISO 不存在: ${BASE}"
     fi
+}
+
+chk_base()
+{
+    chk_base_iso
     [ -n "$KS" ] || die "${E_INVAL}" "--ks 必填"
     [ -f "$KS" ] || die "${E_INVAL}" "kickstart 不存在: ${KS}"
 }
@@ -218,14 +223,24 @@ chk_list()
 }
 
 # 收割闭包依赖 comps 与规格提取器；锁定文件只在给出时校验。
-chk_lock()
+chk_lock_tool()
 {
     [ -f "$CL_COMPS" ] || die "${E_INVAL}" "comps 定义缺失: ${CL_COMPS}"
     [ -f "$CL_SPEC" ] || die "${E_INVAL}" "规格提取器缺失: ${CL_SPEC}"
-    [ -n "$LOCK" ] || return 0
+}
+
+chk_lock_req()
+{
     [ "$CLOSURE" -eq 1 ] ||
         die "${E_INVAL}" "--closure-lock 需与 --closure 同时使用"
     [ -f "$LOCK" ] || die "${E_INVAL}" "闭包清单不存在: ${LOCK}"
+}
+
+chk_lock()
+{
+    chk_lock_tool
+    [ -n "$LOCK" ] || return 0
+    chk_lock_req
 }
 
 chk_add()
@@ -306,16 +321,10 @@ closure_default()
         airymaxos-kernel-core airymaxos-kernel-modules airymaxos-firmware)
 }
 
-check_closure()
+boot_need_check()
 {
-    local want
     local -a boot=()
-    cl_index "$PKGDIR" || die "${E_INVAL}" "离线仓库为空: ${PKGDIR}"
-    for want in "${REQUIRE[@]}"; do
-        cl_name "$want" ||
-            die "${E_INVAL}" "离线仓库缺少必需包: ${want}"
-    done
-    [ "$CLOSURE" -eq 1 ] || return 0
+
     # 引导链不在任何 %packages 里，是 anaconda 装机阶段自己点的名，且请求名
     # 可能是虚拟名（shim-x64 由 openEuler 的 shim 提供）。判定与收割端同源
     # （cl_miss）：少了它 ISO 照样构建成功，只在装机那一刻停在「缺少软件包」
@@ -323,6 +332,19 @@ check_closure()
     mapfile -t boot < <(cl_miss "$PKGDIR" "${CL_BOOT[@]}")
     [ "${#boot[@]}" -eq 0 ] ||
         die "${E_INVAL}" "离线仓库无法满足引导请求: ${boot[*]}"
+}
+
+check_closure()
+{
+    local want
+
+    cl_index "$PKGDIR" || die "${E_INVAL}" "离线仓库为空: ${PKGDIR}"
+    for want in "${REQUIRE[@]}"; do
+        cl_name "$want" ||
+            die "${E_INVAL}" "离线仓库缺少必需包: ${want}"
+    done
+    [ "$CLOSURE" -eq 1 ] || return 0
+    boot_need_check
 }
 
 sum_of()
@@ -393,15 +415,23 @@ check_rpms()
         die "${E_IO}" "载荷含 ${bad} 个未通过自校验的 RPM（清单 ${log}）"
 }
 
-check_comps()
+comps_env_check()
 {
-    local env log="${OUT_ABS}/logs/comps.log"
-    : >"$log"
+    local log="$1" env
+
     while IFS= read -r env; do
         [ -n "$env" ] || continue
         python3 "$CL_SPEC" verify "$PKGDIR" --env "$env" >>"$log" 2>&1 ||
             die "${E_IO}" "载荷 comps 缺环境 ${env}（日志 ${log}）"
     done < <(python3 "$CL_SPEC" envs "$KS")
+}
+
+check_comps()
+{
+    local log="${OUT_ABS}/logs/comps.log"
+
+    : >"$log"
+    comps_env_check "$log"
     # 只有闭包收割才宣称载荷可离线安装；未收割的载荷仅含本地产物，
     # 按安装事务解析没有意义。
     if [ "$CLOSURE" -eq 1 ]; then

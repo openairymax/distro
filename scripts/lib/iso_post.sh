@@ -61,18 +61,10 @@ iso_volid()
 }
 
 # iso_cfg_check <cfg> <name> <volid>
-iso_cfg_check()
+iso_cfg_stage2()
 {
     local cfg="$1" name="$2" volid="$3" arg
-    if ! grep -Eq 'inst[.]ks=[^[:space:]]+' "${cfg}"; then
-        iso_post_log "引导配置 ${name} 未注入 inst.ks"
-        return 1
-    fi
-    if ! grep -Eq "(^|[^A-Za-z0-9_.-])LABEL=${volid}([^A-Za-z0-9_.-]|\$)" \
-        "${cfg}"; then
-        iso_post_log "引导配置 ${name} 未引用卷标 ${volid}"
-        return 1
-    fi
+
     while IFS= read -r arg; do
         case "${arg}" in
         *"LABEL=${volid}"*) ;;
@@ -82,7 +74,22 @@ iso_cfg_check()
             ;;
         esac
     done < <(grep -Eo 'inst[.]stage2=[^[:space:]]+' "${cfg}" || true)
-    return 0
+}
+
+iso_cfg_check()
+{
+    local cfg="$1" name="$2" volid="$3"
+
+    if ! grep -Eq 'inst[.]ks=[^[:space:]]+' "${cfg}"; then
+        iso_post_log "引导配置 ${name} 未注入 inst.ks"
+        return 1
+    fi
+    if ! grep -Eq "(^|[^A-Za-z0-9_.-])LABEL=${volid}([^A-Za-z0-9_.-]|\$)" \
+        "${cfg}"; then
+        iso_post_log "引导配置 ${name} 未引用卷标 ${volid}"
+        return 1
+    fi
+    iso_cfg_stage2 "${cfg}" "${name}" "${volid}" || return 1
 }
 
 # iso_post_ks <iso> <ks> <work>
@@ -257,24 +264,33 @@ brand_check_all()
     done
 }
 
-iso_cfg_brand()
+brand_fill()
 {
-    local iso="$1" product="$2" variant="$3" work="$4"
-    local item cfg list
-    local -a puts=() verifies=() got=()
-    mkdir -p "${work}/post" "${work}/logs"
-    list="${work}/post/brand.list"
-    brand_prep_all "${iso}" "${product}" "${variant}" "${work}" \
-        >"${list}" || return 1
+    local list="$1" item cfg
+    local -n puts_ref="$2" ver_ref="$3"
+    local -a got=()
+
     mapfile -t got <"${list}"
     if [ "${#got[@]}" -eq 0 ]; then
         return 77
     fi
     for item in "${got[@]}"; do
         cfg="${item#*|}"
-        puts+=("${item%%|*}|/${cfg}")
-        verifies+=("${item%%|*}|${cfg}")
+        puts_ref+=("${item%%|*}|/${cfg}")
+        ver_ref+=("${item%%|*}|${cfg}")
     done
+}
+
+iso_cfg_brand()
+{
+    local iso="$1" product="$2" variant="$3" work="$4"
+    local list
+    local -a puts=() verifies=()
+    mkdir -p "${work}/post" "${work}/logs"
+    list="${work}/post/brand.list"
+    brand_prep_all "${iso}" "${product}" "${variant}" "${work}" \
+        >"${list}" || return 1
+    brand_fill "${list}" puts verifies || return $?
     iso_xor_put "${iso}" "${work}" "${puts[@]}" || return 1
     brand_check_all "${iso}" "${product}" "${variant}" "${work}" \
         "${verifies[@]}" || return 1
@@ -358,6 +374,15 @@ iso_post_md5()
 # iso_post_opts [--no-md5] [--product NAME] [--variant NAME]
 # 选项解析到 ISO_POST_MD5 / ISO_POST_PRODUCT / ISO_POST_VARIANT；未知选项
 # 与缺参在此报错。
+iso_set_opt()
+{
+    case "$1" in
+    --product) ISO_POST_PRODUCT="$2" ;;
+    --variant) ISO_POST_VARIANT="$2" ;;
+    --arch) ISO_POST_ARCH="$2" ;;
+    esac
+}
+
 iso_post_opts()
 {
     local opt
@@ -369,28 +394,12 @@ iso_post_opts()
         opt="$1"
         case "${opt}" in
         --no-md5) ISO_POST_MD5=0; shift ;;
-        --product)
+        --product|--variant|--arch)
             if [ $# -lt 2 ]; then
-                iso_post_log "--product 缺少参数"
+                iso_post_log "${opt} 缺少参数"
                 return 1
             fi
-            ISO_POST_PRODUCT="$2"
-            shift 2
-            ;;
-        --variant)
-            if [ $# -lt 2 ]; then
-                iso_post_log "--variant 缺少参数"
-                return 1
-            fi
-            ISO_POST_VARIANT="$2"
-            shift 2
-            ;;
-        --arch)
-            if [ $# -lt 2 ]; then
-                iso_post_log "--arch 缺少参数"
-                return 1
-            fi
-            ISO_POST_ARCH="$2"
+            iso_set_opt "$opt" "$2"
             shift 2
             ;;
         '') shift ;;

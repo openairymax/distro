@@ -534,9 +534,22 @@ fail_hit()
 # 固件没引导、内核没起来，还是引导参数缺 console（run 41090215913 的
 # run-bios-1）。固件尾行补上这一层：有 "Boot failed" 就是介质不可引导，
 # 有 "Booting from DVD/CD" 才是「已引导、内核没起」。
+fail_fw_note()
+{
+    local fw="$1" fwlog="$2" fwline
+
+    fwline="$(log_tail "${fwlog}")"
+    if [ -n "${fwline}" ]; then
+        printf '#   firmware tail: %.200s\n' "${fwline}" >&2
+    elif [ "${fw}" = bios ] && [ "${ARCH}" = x86_64 ]; then
+        printf '#   firmware silent: %s 未写调试口，引导链未进入固件阶段\n' \
+            "SeaBIOS" >&2
+    fi
+}
+
 fail_note()
 {
-    local fw="$1" log="$2" qlog="$3" fwlog="$4" spent="$5" qemu fwline
+    local fw="$1" log="$2" qlog="$3" fwlog="$4" spent="$5" qemu
 
     if [ -s "${log}" ]; then
         printf '#   serial tail: %.200s\n' "$(log_tail "${log}")" >&2
@@ -545,13 +558,7 @@ fail_note()
             "${spent}" "${fw}" >&2
         printf ' to ttyS0\n' >&2
     fi
-    fwline="$(log_tail "${fwlog}")"
-    if [ -n "${fwline}" ]; then
-        printf '#   firmware tail: %.200s\n' "${fwline}" >&2
-    elif [ "${fw}" = bios ] && [ "${ARCH}" = x86_64 ]; then
-        printf '#   firmware silent: %s 未写调试口，引导链未进入固件阶段\n' \
-            "SeaBIOS" >&2
-    fi
+    fail_fw_note "${fw}" "${fwlog}"
     qemu="$(tr '\n' ' ' <"${qlog}" 2>/dev/null)"
     [ -n "${qemu}" ] || return 0
     printf '#   qemu: %.300s\n' "${qemu}" >&2
@@ -560,12 +567,20 @@ fail_note()
 # wait_inst <log> <fw-log> <pid> <deadline> <start>
 # 返回 0 完成、2 命中安装失败标记、3 超时、4 固件判定介质不可引导。
 # 固件判负要先于超时：此后内核根本没有机会写串口，再等下去只是空耗。
+wait_bad()
+{
+    local log="$1" fwlog="$2"
+
+    grep -qE "${INST_ERR}" "${log}" 2>/dev/null && return 2
+    fw_failed "${fwlog}" && return 4
+    return 0
+}
+
 wait_inst()
 {
     local log="$1" fwlog="$2" pid="$3" deadline="$4" start="$5" now
     while :; do
-        grep -qE "${INST_ERR}" "${log}" 2>/dev/null && return 2
-        fw_failed "${fwlog}" && return 4
+        wait_bad "${log}" "${fwlog}" || return $?
         if ! kill -0 "${pid}" 2>/dev/null; then
             wait "${pid}" 2>/dev/null
             return $?

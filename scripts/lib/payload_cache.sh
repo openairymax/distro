@@ -98,16 +98,10 @@ pc_sweep_prep()
     return 0
 }
 
-pc_sweep()
+pc_purge_bad()
 {
-    local pool="$1" rpm bad=0 rc=0
+    local pool="$1" rpm bad=0
 
-    pc_sweep_prep "${pool}" || rc=$?
-    case "${rc}" in
-    0) ;;
-    1) return 0 ;;
-    *) return 1 ;;
-    esac
     while IFS= read -r rpm; do
         pc_sane "${rpm}" && continue
         rm -f "${rpm}"
@@ -115,6 +109,19 @@ pc_sweep()
         bad=$((bad + 1))
     done < <(find "${pool}" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
     [ "${bad}" -eq 0 ] || printf 'payload cache: purged %d\n' "${bad}"
+}
+
+pc_sweep()
+{
+    local pool="$1" rc=0
+
+    pc_sweep_prep "${pool}" || rc=$?
+    case "${rc}" in
+    0) ;;
+    1) return 0 ;;
+    *) return 1 ;;
+    esac
+    pc_purge_bad "${pool}"
     return 0
 }
 
@@ -230,19 +237,26 @@ pc_same()
     [ -f "${pool}/${base}" ] && cmp -s "${rpm}" "${pool}/${base}"
 }
 
-pc_stat()
+pc_count()
 {
-    local pool="$1" dl="$2" rpm base n=0 hit=0
+    local pool="$1" dl="$2" rpm n=0 hit=0
 
-    [ -n "$pool" ] && [ -d "$dl" ] || return 0
     while IFS= read -r rpm; do
         n=$((n + 1))
-        base="${rpm##*/}"
-        pc_same "${pool}" "${rpm}" "${base}" || continue
-        hit=$((hit + 1))
+        if pc_same "${pool}" "${rpm}" "${rpm##*/}"; then
+            hit=$((hit + 1))
+        fi
     done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm' 2>/dev/null)
     [ "$n" -gt 0 ] || return 0
     printf 'payload cache: hit %d/%d\n' "$hit" "$n"
+}
+
+pc_stat()
+{
+    local pool="$1" dl="$2"
+
+    [ -n "$pool" ] && [ -d "$dl" ] || return 0
+    pc_count "$pool" "$dl"
 }
 
 # pc_take POOL RPM SKIP —— 吸收单个包，返回 0 表示计入本轮。已在池中、
@@ -273,14 +287,22 @@ pc_place()
     return 0
 }
 
+pc_take_ready()
+{
+    local pool="$1" rpm="$2" skip="$3" base="$4"
+
+    [ -f "${pool}/${base}" ] && return 1
+    [ -s "${rpm}" ] || return 1
+    pc_skip "${base}" "${skip}" && return 1
+    return 0
+}
+
 pc_take()
 {
     local pool="$1" rpm="$2" skip="$3" base
 
     base="${rpm##*/}"
-    [ -f "${pool}/${base}" ] && return 1
-    [ -s "${rpm}" ] || return 1
-    pc_skip "${base}" "${skip}" && return 1
+    pc_take_ready "$pool" "$rpm" "$skip" "$base" || return 1
     if ! pc_sane "${rpm}"; then
         printf 'payload cache: skip %s (digests bad)\n' "${base}" >&2
         return 1
@@ -350,17 +372,20 @@ pc_drift_one()
     return 1
 }
 
+pc_drift_ok()
+{
+    [ -n "$1" ] && [ -d "$2" ] && [ "${#PC_BASE[@]}" -gt 0 ]
+}
+
 pc_drift()
 {
-    local lock="$1" dl="$2" self="$3" base sum i bad=0
-    if [ -z "$lock" ] || [ ! -d "$dl" ]; then
-        return 0
-    fi
-    [ "${#PC_BASE[@]}" -gt 0 ] || return 0
+    local base sum i bad=0
+
+    pc_drift_ok "$1" "$2" || return 0
     for i in "${!PC_BASE[@]}"; do
         base="${PC_BASE[$i]}"
         sum="${PC_SUM[$i]}"
-        if ! pc_drift_one "$base" "$sum" "$dl" "$self"; then
+        if ! pc_drift_one "$base" "$sum" "$2" "$3"; then
             bad=$((bad + 1))
         fi
     done
