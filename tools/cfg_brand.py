@@ -211,16 +211,28 @@ def menu_wait(lines, pat, deca):
     立即停止，所以收紧只压缩没人操作的空等，不改变可选性。只认列 0 起的
     指令行，条目或脚本里的同名 token 不动。无变化时第二项返回 None。
     """
-    cap = WAIT_S * 10 if deca else WAIT_S
-    new = f"timeout {cap}" if deca else f"set timeout={cap}"
+    cap = _wait_cap(deca)
+    new = _wait_new(cap, deca)
     out, chg = list(lines), None
     for pos, line in enumerate(lines):
         m = pat.match(line.rstrip("\r\n"))
-        if not m or int(m.group(1)) <= cap:
+        if not _wait_long(m, cap):
             continue
         out[pos] = new + eol(line)
         chg = (line.strip(), new)
     return out, chg
+
+
+def _wait_cap(deca):
+    return WAIT_S * 10 if deca else WAIT_S
+
+
+def _wait_new(cap, deca):
+    return f"timeout {cap}" if deca else f"set timeout={cap}"
+
+
+def _wait_long(hit, cap):
+    return bool(hit) and int(hit.group(1)) > cap
 
 
 def dmove(old, new, title):
@@ -262,12 +274,19 @@ def i_blocks(lines):
     return out
 
 
+def _i_app(body):
+    for line in body:
+        if APPEND_RE.match(line):
+            yield line
+
+
+def _i_has(body, needle):
+    return any(needle in line for line in _i_app(body))
+
+
 def i_ok(body):
     """append 行含 inst.ks= 且不含 rd.live.check 即为安装项。"""
-    ap = [line for line in body if APPEND_RE.match(line)]
-    has_ks = any("inst.ks=" in line for line in ap)
-    has_check = any("rd.live.check" in line for line in ap)
-    return has_ks and not has_check
+    return _i_has(body, "inst.ks=") and not _i_has(body, "rd.live.check")
 
 
 def i_install(lines, blocks):
@@ -363,19 +382,30 @@ def i_help(lines, product):
     changes = []
     inside = False
     for pos, line in enumerate(lines):
-        if HELP_RE.match(line):
-            inside = True
+        was = inside
+        inside = _help_track(line, inside)
+        if not (was and inside):
             continue
-        if ENDTEXT_RE.match(line):
-            inside = False
-            continue
-        if not inside:
-            continue
-        new = BASE_MSG.sub(product, line)
-        if new != line:
-            out[pos] = new
-            changes.append((line.strip(), new.strip()))
+        new, chg = _help_body(line, product)
+        out[pos] = new
+        if chg:
+            changes.append(chg)
     return out, changes
+
+
+def _help_track(line, inside):
+    if HELP_RE.match(line):
+        return True
+    if ENDTEXT_RE.match(line):
+        return False
+    return inside
+
+
+def _help_body(line, product):
+    new = BASE_MSG.sub(product, line)
+    if new == line:
+        return new, None
+    return new, (line.strip(), new.strip())
 
 
 def is_label(line, name):
@@ -611,6 +641,11 @@ def guard(path, text):
     return hits
 
 
+def _bad_leaks(leaks):
+    for item in leaks:
+        print(f"cfg_brand: 底座字样残留 {item}", file=sys.stderr)
+
+
 def apply(path, raw, product, variant):
     """生成改写计划；确有变化才写回。"""
     plan = dialect(path, raw.splitlines(keepends=True))
@@ -627,8 +662,7 @@ def apply(path, raw, product, variant):
     text = "".join(out)
     leaks = guard(path, text)
     if leaks:
-        for item in leaks:
-            print(f"cfg_brand: 底座字样残留 {item}", file=sys.stderr)
+        _bad_leaks(leaks)
         return BAD
     if text == raw:
         return SAME

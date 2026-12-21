@@ -137,13 +137,24 @@ def console_args(arch: str) -> str:
     return f"console={serial} console=tty0"
 
 
+def _no_console(tok: str) -> bool:
+    return not tok.startswith("console=")
+
+
+def _no_append(tok: str) -> bool:
+    return not tok.startswith("--append")
+
+
+def _keep(toks: list[str], pred) -> list[str]:
+    return [tok for tok in toks if pred(tok)]
+
+
 def set_consoles(word: str, arch: str) -> str:
     """替换 bootloader 行里的 console= 集合，其余参数原样保留。"""
     words = shlex.split(word)
-    rest = [tok for tok in shlex.split(opt(words, "--append") or "")
-            if not tok.startswith("console=")]
+    rest = _keep(shlex.split(opt(words, "--append") or ""), _no_console)
     app = " ".join([console_args(arch)] + rest)
-    kept = [tok for tok in shlex.split(word) if not tok.startswith("--append")]
+    kept = _keep(shlex.split(word), _no_append)
     return " ".join(kept + ['--append="%s"' % app])
 
 
@@ -173,13 +184,24 @@ def proj_line(line: str, base: str, arch: str) -> str | None:
     return line
 
 
+def _pose_names(rows) -> list[str]:
+    return [row[0] for row in rows]
+
+
+def _pose_base(rows, base: str) -> bool:
+    for row in rows:
+        if row[1] != base:
+            return False
+    return True
+
+
 def check_pose(text: str, src: str, base: str) -> None:
     if pkgs(text) != pkgs(src):
         raise ValueError("投影改变了包清单")
     rows = repos(text)
-    if [row[0] for row in rows] != ["baseos", VENDOR]:
+    if _pose_names(rows) != ["baseos", VENDOR]:
         raise ValueError("投影后仓库表不纯净")
-    if any(row[1] != base for row in rows):
+    if not _pose_base(rows, base):
         raise ValueError("投影后仓库未指向载荷")
 
 
@@ -228,17 +250,21 @@ def _pkg_line(word: str, rows: list[tuple[str, str]]) -> bool:
     return True
 
 
+def _pkg_feed(word: str, rows: list[tuple[str, str]],
+              inside: bool) -> tuple[bool, bool]:
+    if word.startswith("%packages"):
+        return _pkg_enter(inside), False
+    if not inside:
+        return False, False
+    return inside, not _pkg_line(word, rows)
+
+
 def pkgs(text: str) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     inside = False
     for line in text.splitlines():
-        word = line.strip()
-        if word.startswith("%packages"):
-            inside = _pkg_enter(inside)
-            continue
-        if not inside:
-            continue
-        if not _pkg_line(word, rows):
+        inside, done = _pkg_feed(line.strip(), rows, inside)
+        if done:
             return rows
     if inside:
         raise ValueError("%packages 缺少 %end")
@@ -326,17 +352,26 @@ def add_group(gid: str, groups: dict[str, list[str]], out: list[str]) -> None:
         add_group(ref, groups, out)
 
 
-def expand_env(eid: str, envs: dict[str, list[str]],
-               groups: dict[str, list[str]]) -> list[str]:
+def _env_need(eid: str, envs: dict[str, list[str]]) -> list[str]:
     if eid not in envs:
         raise ValueError(f"comps 未定义环境: {eid}")
     if not envs[eid]:
         raise ValueError(f"comps 环境没有默认组: {eid}")
+    return envs[eid]
+
+
+def _env_add(eid: str, gid: str, groups: dict[str, list[str]],
+             out: list[str]) -> None:
+    if gid not in groups:
+        raise ValueError(f"环境 {eid} 引用的组未定义: {gid}")
+    add_group(gid, groups, out)
+
+
+def expand_env(eid: str, envs: dict[str, list[str]],
+               groups: dict[str, list[str]]) -> list[str]:
     out: list[str] = []
-    for gid in envs[eid]:
-        if gid not in groups:
-            raise ValueError(f"环境 {eid} 引用的组未定义: {gid}")
-        add_group(gid, groups, out)
+    for gid in _env_need(eid, envs):
+        _env_add(eid, gid, groups, out)
     return [GROUP_HEAD + gid for gid in out]
 
 

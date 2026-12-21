@@ -71,21 +71,38 @@ def need(ok: bool, line: int, msg: str) -> None:
         raise EmbedError(line, msg)
 
 
+def _seg_tag(raw: str) -> str | None:
+    head = line_head(raw)
+    return head[1:] if head in SCRIPT_TAGS else None
+
+
+def _seg_closed(raw: str) -> bool:
+    return raw.strip() == "%end"
+
+
+def _seg_tail(out: list[tuple[str, int, int]], kind: str | None,
+              start: int, end: int) -> None:
+    if kind is not None:
+        out.append((kind, start, end))
+
+
 def segments(lines: list[str]) -> list[tuple[str, int, int]]:
     """返回脚本段 (种类, 首行, 末行) —— 末行是 %end，不含下一行。"""
     out: list[tuple[str, int, int]] = []
     kind: str | None = None
     start = 0
     for num, raw in enumerate(lines):
-        head = line_head(raw)
         if kind is None:
-            if head in SCRIPT_TAGS:
-                kind, start = head[1:], num
-        elif raw.strip() == "%end":
-            out.append((kind, start, num))
-            kind = None
-    if kind is not None:
-        out.append((kind, start, len(lines)))
+            tag = _seg_tag(raw)
+            if tag is None:
+                continue
+            kind, start = tag, num
+            continue
+        if not _seg_closed(raw):
+            continue
+        out.append((kind, start, num))
+        kind = None
+    _seg_tail(out, kind, start, len(lines))
     return out
 
 

@@ -137,6 +137,14 @@ def lead_comment(lines: list[str], start: int) -> int:
     return start
 
 
+def _pre_hit(raw: str, lines: list[str], start: int | None,
+             num: int) -> bool:
+    if start is None:
+        return False
+    path = raw.strip().split(None, 1)[-1]
+    return writes(lines, start, num, path)
+
+
 def pre_include(lines: list[str]) -> tuple[int, int] | None:
     """找第一处「最近 %pre 正文写出该 %include 片段」的 (起点, 末点)。"""
     start = None
@@ -144,10 +152,11 @@ def pre_include(lines: list[str]) -> tuple[int, int] | None:
         word = sk_head(raw)
         if word == "%pre":
             start = num
-        elif word == "%include" and start is not None:
-            path = raw.strip().split(None, 1)[-1]
-            if writes(lines, start, num, path):
-                return start, num
+            continue
+        if word != "%include":
+            continue
+        if _pre_hit(raw, lines, start, num):
+            return start, num
     return None
 
 

@@ -579,8 +579,15 @@ def unit_path(lines: list[str], start: int, end: int, roots: list[Path],
         if hit is None:
             return None
         rel = expand(hit.group(1), macros)
-        return next(((rel, root / rel) for root in roots
-                     if (root / rel).is_file()), None)
+        return _unit_find(roots, rel)
+    return None
+
+
+def _unit_find(roots: list[Path], rel: str) -> tuple[str, Path] | None:
+    for root in roots:
+        path = root / rel
+        if path.is_file():
+            return rel, path
     return None
 
 
