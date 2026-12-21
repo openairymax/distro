@@ -132,13 +132,18 @@ fwfr_out()
         sed -n '1p;2p;3p' | tr '\n' ' ')"
 }
 
+_fw_reqfile()
+{
+    [ -r "${ff_reqfile}" ] || { fwfr_why=no-reqfile; return 2; }
+    awk 'NF' "${ff_reqfile}"
+}
+
 fw_requests()
 {
     fwfr_why=
     if [ -n "${ff_reqfile}" ]; then
-        [ -r "${ff_reqfile}" ] || { fwfr_why=no-reqfile; return 2; }
-        awk 'NF' "${ff_reqfile}"
-        return 0
+        _fw_reqfile
+        return
     fi
     [ -d "${ff_modules}" ] || { fwfr_why=no-dir; return 2; }
     fwfr_modinfo || return 2

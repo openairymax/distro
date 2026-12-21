@@ -84,12 +84,17 @@ airy_rtc_drift()
 # airy_rtc_write <tool> <limit> <trace> — 执行写入，返回工具退出码。
 # 有 strace 时顺带记录调用耗时供 airy_rtc_trace 摊开；strace 缺失或注入
 # 失败都不影响写入本身，故外层只按工具退出码归因。
+_rtc_trace_on()
+{
+    [ "${AIRY_RTC_TRACE:-auto}" != 0 ] &&
+        command -v strace >/dev/null 2>&1
+}
+
 airy_rtc_write()
 {
     local tool="$1" limit="$2" trace="$3" rc=0
     rm -f "${trace}" >/dev/null 2>&1 || true
-    if [ "${AIRY_RTC_TRACE:-auto}" != 0 ] &&
-        command -v strace >/dev/null 2>&1; then
+    if _rtc_trace_on; then
         timeout "${limit}" strace -f -T \
             -e trace=clock_settime,settimeofday,ioctl -o "${trace}" \
             "${tool}" --systohc --utc >/dev/null 2>&1 || rc=$?

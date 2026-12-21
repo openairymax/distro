@@ -268,15 +268,21 @@ check_meta()
     return "${rc}"
 }
 
-verify()
+_args_checks()
 {
-    local line rc=0
-    line=$(read_args)
+    local line="$1" rc=0
     check_set "${args}" "${line}" missing "" || rc=1
     check_stale "${stale}" "${line}" || rc=1
     check_consoles "${line}" || rc=1
     check_meta || rc=1
-    [ "${rc}" -eq 0 ] || return 1
+    return "${rc}"
+}
+
+verify()
+{
+    local line
+    line=$(read_args)
+    _args_checks "${line}" || return 1
     note "ok: ${defaults} carries '$(console_args) ${args}' timeout=${timeout}"
 }
 
