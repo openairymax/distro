@@ -24,7 +24,9 @@
 #   5. 取证册逐字包含全部 present NVRA，并保留 4.24 取舍与复算命令。
 #   6. 重建配方（ukui-patches/*/*.spec）与台账同源：Version 相等，
 #      Release 必须是「台账 release + .airyN」且不含 % 宏——构建容器不定义
-#      dist，%{?dist} 会折叠成更低 EVR，求解器改用上游未打补丁的包。
+#      dist，%{?dist} 会折叠成更低 EVR，求解器改用上游未打补丁的包；
+#      BuildRequires 必须全部列入 ci/container/build-packages.txt，构建容器
+#      按 rpmdb 解析依赖，漏列会在装配段才以 Failed build dependencies 暴露。
 # ===========================================================================
 
 import argparse
@@ -51,6 +53,8 @@ NVRA = re.compile(r"^(.+)-0:([^-]+)-([^-]+)\.(x86_64|noarch)$")
 RELEASE = re.compile(r"^openEuler-(\d+)\.(\d+)-LTS-SP(\d+)$")
 SPEC_TAG = re.compile(r"^(Name|Version|Release):\s*(\S+)\s*$")
 SPEC_TAGS = ("Name", "Version", "Release")
+BR_TAG = re.compile(r"^\s*BuildRequires\s*:\s*(.+?)\s*$")
+BR_FILE = "ci/container/build-packages.txt"
 
 
 _nvra_ok = lambda hit, name: bool(hit) and hit.group(1) == name
@@ -323,12 +327,36 @@ def _rebuild_one(path, ledger, out):
     _rebuild_rel(name, rel, lrel, out)
 
 
+def read_br(path):
+    """配方前置段声明的 BuildRequires 包名集合。"""
+    text = re.split(r"(?m)^%", Path(path).read_text(encoding="utf-8"),
+                    maxsplit=1)[0]
+    return {hit.group(1).split()[0]
+            for hit in map(BR_TAG.match, text.splitlines()) if hit}
+
+
+def _manifest_pkgs(root):
+    path = Path(root) / BR_FILE
+    if not path.is_file():
+        return None
+    return {line.split("#", 1)[0].strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.split("#", 1)[0].strip()}
+
+
 def check_rebuild(root, pres, out):
     """重建配方必须与台账同源，Release 不得依赖不存在的 dist 宏。"""
     ledger = _ledger_map(pres)
     patch_dir = Path(root) / "distro/ukui-patches"
+    pkgs = _manifest_pkgs(root)
     for path in sorted(patch_dir.glob("*/*.spec")):
         _rebuild_one(path, ledger, out)
+        if pkgs is None:
+            continue
+        name = read_spec(path)[0]
+        for pkg in sorted(read_br(path) - pkgs):
+            bad(out, "ukui/br", "%s BuildRequires %s 未列入 %s"
+                % (name, pkg, BR_FILE))
 
 
 def _docs_nvra(pres, text, out):
