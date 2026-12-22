@@ -1,0 +1,124 @@
+diff --git a/src/commondata.cpp b/src/commondata.cpp
+index 9cb1717..122e0dd 100644
+--- a/src/commondata.cpp
++++ b/src/commondata.cpp
+@@ -27,7 +27,7 @@ QString LabelFotmatText::SetFormatBody(QString text, QLabel *CopyDataLabal)
+ /* 监听gsetting，修改所有的字体 */
+ void LabelFotmatText::setWidgetFont()
+ {
+-    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key){
++    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key){
+         if (UKUI_STYLE_FONT_KEY == key || UKUI_STYLE_FONT_SIZE_KEY == key) {
+             QTimer *startTimer = new QTimer;
+             startTimer->setSingleShot(true);
+diff --git a/src/plugins/ukui-quick-operation-panel/templatewidget.cpp b/src/plugins/ukui-quick-operation-panel/templatewidget.cpp
+index bb267e8..5cb9ce7 100644
+--- a/src/plugins/ukui-quick-operation-panel/templatewidget.cpp
++++ b/src/plugins/ukui-quick-operation-panel/templatewidget.cpp
+@@ -129,7 +129,7 @@ void templatewidget::initGsettingConnect()
+ 
+     if(m_pButtonName == POWERSAVING_NAME) {
+         //节能模式
+-        connect(QuickOperationGsetting::getInstance(),&QuickOperationGsetting::Sig_quickOperationChanged,[=](QString key) {
++        connect(QuickOperationGsetting::getInstance(),&QuickOperationGsetting::Sig_quickOperationChanged,this,[=](QString key) {
+             if(key == QUICK_OPERATION_ENERG_KEY) {
+                 setButtonStatus();
+             }
+@@ -163,7 +163,7 @@ void templatewidget::initGsettingConnect()
+ 
+     } else if (m_pButtonName == EYE_PROTECTION_NAME) {
+         //护眼
+-        connect(SettingsDaemonGsetting::getInstance(),&SettingsDaemonGsetting::Sig_settingsDaemonChanged, [=](QString key){
++        connect(SettingsDaemonGsetting::getInstance(),&SettingsDaemonGsetting::Sig_settingsDaemonChanged, this, [=](QString key){
+             if (key == SETTINGSDAEMON_KEY) {
+                 setButtonStatus();
+             }
+@@ -172,12 +172,12 @@ void templatewidget::initGsettingConnect()
+         //护眼
+         if (PLATFORM::Intel.compare(PLATFORM::g_platformType,Qt::CaseInsensitive) == 0) {
+             //intel 监听 Sig_flightStateSignal 信号
+-            connect(SettingDaemonDbus::getInstance(),&SettingDaemonDbus::Sig_flightStateSignal,[=](int key){
++            connect(SettingDaemonDbus::getInstance(),&SettingDaemonDbus::Sig_flightStateSignal,this,[=](int key){
+                 setButtonStatus();
+             });
+         } else {
+             //主线版本监听主题变化！
+-            connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key) {
++            connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key) {
+                 if (key == UKUI_STYLE_NAME_KEY) {
+                     setButtonStatus();
+                 }
+diff --git a/src/plugins/ukui-sidebar-notification/appmsg.cpp b/src/plugins/ukui-sidebar-notification/appmsg.cpp
+index 67bec38..776b61a 100644
+--- a/src/plugins/ukui-sidebar-notification/appmsg.cpp
++++ b/src/plugins/ukui-sidebar-notification/appmsg.cpp
+@@ -314,7 +314,7 @@ void AppMsg::deleteExceedingMsg()
+  */
+ void AppMsg::initGsetting()
+ {
+-    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key){
++    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key){
+         if (key == "styleName") {
+             m_pStyleName =  StyleGsetting::getInstance()->getStyleName();
+             this->update();
+@@ -632,7 +632,7 @@ FoldBtn::FoldBtn()
+     setButtonIcon();
+ 
+     updateStyle(StyleGsetting::getInstance()->getStyleName());
+-    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key){
++    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key){
+         if(key == "styleName") {
+             updateStyle(StyleGsetting::getInstance()->getStyleName());
+             this->update();
+@@ -678,7 +678,7 @@ DelBtn::DelBtn()
+     setButtonIcon();
+     this->setFixedSize(24,24);
+     updateStyle(StyleGsetting::getInstance()->getStyleName());
+-    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key){
++    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key){
+         if(key == "styleName") {
+             updateStyle(StyleGsetting::getInstance()->getStyleName());
+             this->update();
+diff --git a/src/plugins/ukui-sidebar-notification/singlemsg.cpp b/src/plugins/ukui-sidebar-notification/singlemsg.cpp
+index a8163c0..520fd0c 100644
+--- a/src/plugins/ukui-sidebar-notification/singlemsg.cpp
++++ b/src/plugins/ukui-sidebar-notification/singlemsg.cpp
+@@ -674,7 +674,7 @@ void SingleMsg::startAnimationDeleUpperMove()
+ void SingleMsg::initGsetting()
+ {
+     /* 创建主题 gsetting 信号连接 */
+-    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key){
++    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key){
+         setLabelAlphaF(m_pAppNameLabel,0.45);
+         setLabelAlphaF(m_pTimeLabel,0.45);
+         setLabelAlphaF(m_pBodyLabel,0.65);
+@@ -690,7 +690,7 @@ void SingleMsg::initGsetting()
+ 
+     /* 控制面板 - 12/24 小时制  gsetting 初始化 */
+     connect(ControlCenterPanelGsetting::getInstance(), \
+-            &ControlCenterPanelGsetting::Sig_appNotifySettingChanged, [=](QString key){
++            &ControlCenterPanelGsetting::Sig_appNotifySettingChanged, this, [=](QString key){
+         if (key == CONTROL_CENTER_PANEL_HOUR_KEY) {
+             if (ControlCenterPanelGsetting::getInstance()->getHourSystem() == TIME_FORMAT) {
+                 m_bTimeFormat = TWELVE_HOUR_SYSTEM;
+diff --git a/src/widget.cpp b/src/widget.cpp
+index 8045711..12aedba 100644
+--- a/src/widget.cpp
++++ b/src/widget.cpp
+@@ -308,14 +308,14 @@ void Widget::initConnect()
+                                           "sendToUkuiDEApp", this, SLOT(ClickPanelHideSidebarSlots(void)));
+ 
+     /* 监听任务栏位置更改，刷新侧边栏位置信息 */
+-    connect(PanelGsetting::getInstance(),&PanelGsetting::Sig_panelGsettingChanged,[=](QString key){
++    connect(PanelGsetting::getInstance(),&PanelGsetting::Sig_panelGsettingChanged,this,[=](QString key){
+         if (key == "panelposition") {
+             MostGrandWidgetCoordinates();
+         }
+     });
+ 
+     /* 监听主题，更新所有的字体 */
+-    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,[=](QString key){
++    connect(StyleGsetting::getInstance(),&StyleGsetting::Sig_styleGsettingChanged,this,[=](QString key){
+         if ("systemFont" == key || "systemFontSize" ==key) {
+             QFont font = this->font();
+             for (auto widget : qApp->allWidgets()) {
