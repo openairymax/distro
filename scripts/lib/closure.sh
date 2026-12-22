@@ -1007,7 +1007,7 @@ cl_lock_line()
     printf '%s  %s  %s\n' "$sum" "$(basename "$rpm")" "$nev"
 }
 
-cl_lock_one()
+cl_lock_add()
 {
     local rpm="$1" tmp="$2" base line
     base="$(basename "$rpm")"
@@ -1040,7 +1040,7 @@ cl_lock_write()
     local dl="$1" lock="$2" rpm n=0
     cl_lock_begin "$lock" || return 1
     while IFS= read -r rpm; do
-        cl_lock_one "$rpm" "${lock}.tmp" || return 1
+        cl_lock_add "$rpm" "${lock}.tmp" || return 1
         n=$((n + 1))
     done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm' | LC_ALL=C sort)
     cl_lock_done "$lock" "$n"
@@ -1112,7 +1112,7 @@ lock_take()
     return 0
 }
 
-cl_lock_one()
+cl_lock_pick()
 {
     local pkg="$1" base="$2" nev="$3" sum="$4" rc=0
 
@@ -1132,7 +1132,7 @@ cl_lock_load()
     for i in "${!PC_BASE[@]}"; do
         base="${PC_BASE[$i]}"
         nev="${PC_NEV[$i]}"
-        cl_lock_one "${pkg}" "${base}" "${nev}" "${PC_SUM[$i]}" || \
+        cl_lock_pick "${pkg}" "${base}" "${nev}" "${PC_SUM[$i]}" || \
             miss=$((miss + 1))
     done
     [ "${miss}" -eq 0 ] && [ "${#CL_ARGS[@]}" -gt 0 ]

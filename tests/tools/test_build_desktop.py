@@ -453,6 +453,28 @@ class BuildDesktopTest(unittest.TestCase):
         self.assertEqual(lock.read_text(encoding="utf-8"), "")
         self.assertIn("拒绝写闭包清单", res.stderr)
 
+    def test_closure_writes_lock(self):
+        """在线收割成功且要求写清单时，整份锁文件必须完整落盘。"""
+        self.tools()
+        self.stock()
+        lock = self.root / "closure.lock"
+        lock.write_text("", encoding="utf-8")
+        res = self.run_script("--closure-only", "--ks", str(KS),
+                              "--out", str(self.out), "--arch", "x86_64",
+                              "--closure-lock", str(lock),
+                              CLOSURE_LOCK_WRITE="1",
+                              CLOSURE_POOL=str(self.root / "pool"),
+                              FAKE_DNF_LOG=str(self.root / "dnf.log"))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = lock.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(lines)
+        self.assertTrue(any("ukui-kwin-1.0-1.noarch.rpm" in line
+                            for line in lines))
+        for line in lines:
+            digest, name, nev = line.split("  ")
+            self.assertEqual(len(digest), 64)
+            self.assertEqual(nev, name[:-4])
+
     def test_closure_off_by_default(self):
         self.tools()
         self.stock()
