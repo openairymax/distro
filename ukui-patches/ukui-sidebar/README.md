@@ -50,9 +50,11 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
   `DelBtn` 各 1 处 `StyleGsetting` 连接；
 - `src/widget.cpp`：`PanelGsetting` 与 `StyleGsetting` 共 2 处连接。
 
-共 12 处，其中 `StyleGsetting` 7 处、其他单例 5 处。上游公开仓库当前
-分支的实现与 3.3.0 下落路径不同，无现成修复可引；补丁按冻结 EVR 钉住，
-不假定上游版本行为。
+共 12 处，其中 `StyleGsetting` 7 处、其他单例 5 处。官方 src.rpm 的两个
+补丁只涉及天气与用户信息，不涉及任何信号连接。上游公开仓库
+`https://gitee.com/ubuntukylin/ukui-sidebar` 当前分支的实现与 3.3.0 不同，
+历史中无针对这些单例连接的修复提交，无现成修复可引；补丁按冻结 EVR
+钉住，不假定上游版本行为。
 
 ## 验证
 
