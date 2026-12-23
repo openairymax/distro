@@ -44,9 +44,20 @@ src_root()
     (cd "$top" && pwd -P)
 }
 
+out_join()
+{
+    local base="$1" name="$2"
+
+    if [ "$base" = / ]; then
+        printf '/%s\n' "$name"
+    else
+        printf '%s/%s\n' "$base" "$name"
+    fi
+}
+
 out_norm()
 {
-    local prog="$1" out="$2" parent name
+    local prog="$1" out="$2" parent name base
 
     if [ -z "$out" ]; then
         printf '%s: --out 必填\n' "$prog" >&2
@@ -64,7 +75,8 @@ out_norm()
         printf '%s: 输出目录的父目录不存在: %s\n' "$prog" "$parent" >&2
         exit 5
     fi
-    OUT_ABS="$(cd "$parent" && pwd -P)/${name}"
+    base="$(cd "$parent" && pwd -P)"
+    OUT_ABS="$(out_join "$base" "$name")"
 }
 
 out_guard()

@@ -57,6 +57,20 @@ class OutGuardTest(unittest.TestCase):
         res = self.guard(str(self.tool / ".."))
         self.assertEqual(res.returncode, 5, res.stderr)
 
+    def test_join_root_parent_emits_single_slash(self):
+        script = '. "$1/scripts/lib/outdir.sh"; out_join / out'
+        res = subprocess.run([BASH, "-c", script, "bash", str(self.tool)],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "/out")
+
+    def test_join_nested_parent(self):
+        script = '. "$1/scripts/lib/outdir.sh"; out_join /tmp/out rpms'
+        res = subprocess.run([BASH, "-c", script, "bash", str(self.tool)],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "/tmp/out/rpms")
+
 
 if __name__ == "__main__":
     sys.exit(unittest.main())
