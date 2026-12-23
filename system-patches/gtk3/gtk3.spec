@@ -184,14 +184,24 @@ mkdir -p $RPM_BUILD_ROOT%{_libdir}/gtk-3.0/%{bin_version}/theming-engines
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/*.desktop
-export PKG_CONFIG_PATH=%{buildroot}%{_libdir}/pkgconfig
-export PKG_CONFIG_SYSROOT_DIR=%{buildroot}
+deps="atk glib-2.0 gobject-2.0 gio-2.0 cairo cairo-gobject pango pangocairo gdk-pixbuf-2.0 x11 xrandr xinerama xcomposite xdamage xkbcommon epoxy"
+gdk_cfg="$(find %{_builddir}/gtk+-%{version} -path '*/gdk/gdkconfig.h' -print -quit)"
+test -n "$gdk_cfg"
+gdk_inc="$(dirname "$(dirname "$gdk_cfg")")"
 test_bin="$(mktemp %{_builddir}/gdk-gone-window.XXXXXX)"
-trap 'rm -f "$test_bin"' EXIT
+Xvfb :97 -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 &
+xvfb_pid=$!
+trap 'kill "$xvfb_pid" 2>/dev/null || true; rm -f "$test_bin"' EXIT
+for _ in $(seq 1 100); do
+    [ -S /tmp/.X11-unix/X97 ] && break
+    sleep 0.1
+done
 gcc -O2 -Wall -Wextra -o "$test_bin" %{SOURCE1} \
-    $(pkg-config --cflags --libs gtk+-3.0)
-LD_LIBRARY_PATH=%{buildroot}%{_libdir} GDK_BACKEND=x11 \
-    xvfb-run -a "$test_bin"
+    -I%{_builddir}/gtk+-%{version} -I"$gdk_inc" \
+    $(pkg-config --cflags $deps) \
+    -L%{buildroot}%{_libdir} -lgdk-3 $(pkg-config --libs $deps)
+DISPLAY=:97 GDK_BACKEND=x11 \
+    LD_LIBRARY_PATH=%{buildroot}%{_libdir}:${LD_LIBRARY_PATH:-} "$test_bin"
 
 %transfiletriggerin -- %{_libdir}/gtk-3.0/3.0.0/immodules
 gtk-query-immodules-3.0-64 --update-cache &>/dev/null || :
