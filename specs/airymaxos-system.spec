@@ -90,6 +90,7 @@
 # spec-lint: source-root ../../system/bin
 # spec-lint: source-root ../../distro/desktop
 # spec-lint: source-root ../../system/udev
+# spec-lint: source-root ../../distro/sysctl
 # spec-lint: source-bundle ../../system/services/airydisk
 # spec-lint: source-bundle ../../system/services/airyllm
 # spec-lint: source-bundle ../../system/services/airyupdate
@@ -247,6 +248,9 @@ Source113:      airymax-session.conf
 Source114:      10-airymax-plymouth-quit.conf
 Source115:      airy-session-logout.path
 Source116:      obs-%{version}.tar.gz
+Source117:      00-system-default.conf
+Source118:      50-kernel-tuning.conf
+Source119:      99-airymaxos-microcorert.conf
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -580,6 +584,12 @@ install -m 0640 services/daemons/config_d/etc/agentrt.conf \
     %{buildroot}%{_sysconfdir}/agentrt/
 install -d -m 0755 %{buildroot}/usr/lib/udev/rules.d
 install -m 0644 %{SOURCE90} %{buildroot}/usr/lib/udev/rules.d/60-airymax.rules
+# sysctl 跨内核版本共享：airymaxos-kernel 是 install-only 包，多版本并行时
+# 不能由它持有 /etc 文件（旧版本卸载会误删或覆盖），统一由非 install-only
+# 的 airymaxos-system 交付（OS-OPS-105）。
+install -d -m 0755 %{buildroot}%{_sysconfdir}/sysctl.d
+install -m 0644 %{SOURCE117} %{SOURCE118} %{SOURCE119} \
+    %{buildroot}%{_sysconfdir}/sysctl.d/
 
 %check
 # 单元的 SuccessExitStatus 一行可以列多个码，断言的是「码集包含 N」而不是
@@ -1097,6 +1107,26 @@ for tui_bin in boot-ime boot-tui airy-session-pick airy-session-mode asr-gateway
 done
 test -s %{buildroot}%{_datadir}/airymaxos/system/tui/themes/airy-dark.toml
 test -d %{buildroot}%{_sysconfdir}/airymaxos/system/tui/approvals.d
+# sysctl 三层配置：OS-OPS-103/104 下限与手册 §7.1 取证前置都必须落盘
+sysctl_dir=%{buildroot}%{_sysconfdir}/sysctl.d
+for f in 00-system-default.conf 50-kernel-tuning.conf \
+    99-airymaxos-microcorert.conf; do
+    test -f "${sysctl_dir}/${f}"
+done
+grep -qx 'kernel.panic = 10' \
+    "${sysctl_dir}/50-kernel-tuning.conf"
+grep -qx 'kernel.sysrq = 1' \
+    "${sysctl_dir}/50-kernel-tuning.conf"
+grep -qx 'vm.max_map_count = 262144' \
+    "${sysctl_dir}/99-airymaxos-microcorert.conf"
+grep -qx 'kernel.msgmni = 32768' \
+    "${sysctl_dir}/99-airymaxos-microcorert.conf"
+# 6.6 EEVDF 已移除这两个键，写下会让 sysctl --system 报错
+! grep -rqE '^kernel\.sched_(latency_ns|min_granularity_ns) ' \
+    "${sysctl_dir}"
+# OS-OPS-125：同一键不得跨文件重复声明
+! grep -h '^[a-z]' "${sysctl_dir}"/*.conf |
+    awk '{print $1}' | sort | uniq -d | grep -q .
 
 %pre
 # 服务账户与附属组是单元的硬依赖：User=airy、Group=airy，各单元的
@@ -1124,6 +1154,11 @@ if command -v systemd-tmpfiles >/dev/null 2>&1; then
 fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || :
+    # OS-OPS-106：升级后重放 sysctl；装机 chroot 没有运行中的 systemd，
+    # 由 Kickstart 安装后脚本的 sysctl --system 承担。
+    if [ -d /run/systemd/system ]; then
+        systemctl restart systemd-sysctl >/dev/null 2>&1 || :
+    fi
 fi
 
 %postun
@@ -1249,6 +1284,9 @@ fi
 %dir %{_sysconfdir}/airymaxos
 %dir %{_sysconfdir}/agentrt
 %config(noreplace) %{_sysconfdir}/agentrt/charset.conf
+%config(noreplace) %{_sysconfdir}/sysctl.d/00-system-default.conf
+%config(noreplace) %{_sysconfdir}/sysctl.d/50-kernel-tuning.conf
+%config(noreplace) %{_sysconfdir}/sysctl.d/99-airymaxos-microcorert.conf
 %dir %{_sysconfdir}/airymaxos/system
 %dir %{_sysconfdir}/airymaxos/system/tui
 %dir %{_sysconfdir}/airymaxos/system/tui/approvals.d
@@ -1273,6 +1311,11 @@ fi
 %{python3_sitelib}/alert_d
 
 %changelog
+* Wed Dec 23 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.5-21
+- 交付 /etc/sysctl.d 三层配置（系统默认、内核取证、MicroCoreRT），
+  修复镜像未持久化 kernel.panic/sysrq/看门狗与 vm.max_map_count、
+  kernel.msgmni 低于契约下限的问题；升级 %post 重放 systemd-sysctl，
+  装机由 Kickstart sysctl --system 应用。
 * Wed Dec 16 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-20
 - 内核 Airy 徽章改从 io_uring SQE 命令区读取，空槽零标签走失败关闭，
   注入与策略求值面闭合；引导 TUI 直接写帧缓冲并以内置 CJK 位图显示中文，

@@ -26,6 +26,34 @@ SPEC = DISTRO / "specs" / "airymaxos-system.spec"
 UNIT_SUFFIX = (".service", ".timer", ".target", ".slice", ".socket", ".path")
 MACROS = ("%{_bindir}", "%{_unitdir}", "%{_tmpfilesdir}")
 SRC_REF = re.compile(r"%\{SOURCE(\d+)\}")
+SYSCTL_DIR = DISTRO / "sysctl"
+SYSCTL_FILES = (
+    "00-system-default.conf",
+    "50-kernel-tuning.conf",
+    "99-airymaxos-microcorert.conf",
+)
+TUNING_KEYS = {
+    "kernel.panic": "10",
+    "kernel.sysrq": "1",
+    "kernel.hardlockup_panic": "1",
+    "kernel.softlockup_panic": "1",
+    "kernel.nmi_watchdog": "1",
+}
+MICROCORERT_KEYS = {
+    "kernel.sched_rt_runtime_us": "950000",
+    "vm.swappiness": "10",
+    "vm.max_map_count": "262144",
+    "vm.watermark_scale_factor": "150",
+    "vm.overcommit_memory": "1",
+    "kernel.msgmax": "8192",
+    "kernel.msgmni": "32768",
+    "kernel.shmmax": "68719476736",
+    "net.core.somaxconn": "4096",
+    "net.ipv4.tcp_max_syn_backlog": "8192",
+    "fs.file-max": "1048576",
+    "fs.inotify.max_user_watches": "524288",
+}
+DEAD_KEYS = ("kernel.sched_latency_ns", "kernel.sched_min_granularity_ns")
 
 
 def spec_text():
@@ -66,6 +94,50 @@ def installed(text, macro):
 
 def files_entries(text):
     return set(section(text, "%files", "%changelog").split())
+
+
+def sysctl_keys(path):
+    pairs = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, value = line.partition("=")
+        pairs.append((key.strip(), value.strip()))
+    return pairs
+
+
+class SysctlTest(unittest.TestCase):
+    def test_layers_shipped(self):
+        text = spec_text()
+        have = installed(text, "%{_sysconfdir}/sysctl.d")
+        self.assertEqual(sorted(have), sorted(SYSCTL_FILES))
+        entries = files_entries(text)
+        for name in SYSCTL_FILES:
+            entry = f"%{{_sysconfdir}}/sysctl.d/{name}"
+            self.assertIn(entry, entries)
+            self.assertIn(f"%config(noreplace) {entry}", text)
+        self.assertIn("source-root ../../distro/sysctl", text)
+
+    def test_keys_match_contract(self):
+        got = {}
+        for name in SYSCTL_FILES:
+            for key, value in sysctl_keys(SYSCTL_DIR / name):
+                self.assertNotIn(key, got, f"跨文件重复声明 {key}")
+                got[key] = value
+        self.assertEqual(got, {**TUNING_KEYS, **MICROCORERT_KEYS})
+        for key in DEAD_KEYS:
+            self.assertNotIn(key, got)
+
+    def test_applied_at_install_and_upgrade(self):
+        spec = spec_text()
+        post = section(spec, "%post\n", "%postun")
+        self.assertIn("systemctl restart systemd-sysctl", post)
+        for name in ("airymaxos-workstation.ks", "airymaxos-minimal.ks"):
+            ks = (DISTRO / "kickstart" / name).read_text(encoding="utf-8")
+            body = ks.split("%post --log=/root/airymax-post.log", 1)[1]
+            self.assertIn("sysctl --system", body, name)
+            self.assertIn("airy_fail INSTALL sysctl-apply", body, name)
 
 
 class SystemPkgTest(unittest.TestCase):
