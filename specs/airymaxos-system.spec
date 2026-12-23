@@ -117,6 +117,7 @@
 # spec-lint: source-bundle ../../cloudnative
 # spec-lint: source-bundle ../../cognition
 # spec-lint: source-bundle ../../system/obs
+# spec-lint: source-bundle ../../system/services/configcheck
 
 %global airy_version 0.0.5
 %{!?airy_release:%global airy_release 1}
@@ -251,6 +252,8 @@ Source116:      obs-%{version}.tar.gz
 Source117:      00-system-default.conf
 Source118:      50-kernel-tuning.conf
 Source119:      99-airymaxos-microcorert.conf
+Source120:      airymaxos-config-check
+Source121:      configcheck-%{version}.tar.gz
 
 BuildRequires:  cargo
 BuildRequires:  cmake
@@ -473,6 +476,7 @@ install -m 0755 %{SOURCE65} %{buildroot}%{_bindir}/airy-deb
 install -m 0755 %{SOURCE70} %{buildroot}%{_bindir}/airy-pkg
 install -m 0755 %{SOURCE83} %{buildroot}%{_bindir}/airy-locale
 install -m 0755 %{SOURCE85} %{buildroot}%{_bindir}/airy-charset
+install -m 0755 %{SOURCE120} %{buildroot}%{_bindir}/airymaxos-config-check
 install -m 0755 %{SOURCE91} %{buildroot}%{_bindir}/airy-alert
 install -m 0755 %{SOURCE92} %{buildroot}%{_bindir}/airy-alertd
 install -m 0755 %{SOURCE93} %{buildroot}%{_bindir}/airy-backup
@@ -538,10 +542,11 @@ rm -rf %{buildroot}%{python3_sitelib}/alert_d/rules
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE102}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE104}
 tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE106}
+tar -C %{buildroot}%{python3_sitelib} -xzf %{SOURCE121}
 # 编码策略模板随工具包交付，装机时落成一次配置：%%config(noreplace) 保留现场
 # 改动，模板本身是默认值的唯一事实源，工具不内建第二份。
 install -d -m 0755 %{buildroot}%{_sysconfdir}/agentrt
-install -m 0644 %{buildroot}%{python3_sitelib}/airycharset/charset.conf \
+install -m 0640 %{buildroot}%{python3_sitelib}/airycharset/charset.conf \
     %{buildroot}%{_sysconfdir}/agentrt/charset.conf
 # 工作站的出厂配置同样由包内的唯一事实源落成，%%check 会把它与内建默认值
 # 逐项比对；控制台因此在没有本地改动的机器上也有一份可读的配置基线。
@@ -579,6 +584,7 @@ install -m 0644 cloudnative/crd/manifests/*.yaml \
 install -m 0644 cloudnative/crd/examples/*.yaml \
     %{buildroot}%{_datadir}/airymax/crd/examples/
 install -m 0640 services/daemons/config_d/etc/agentrt.conf \
+    services/daemons/config_d/etc/airy_ipc.conf \
     services/daemons/logger_d/etc/logger.conf \
     services/daemons/macro_d/etc/macro-superv.conf \
     %{buildroot}%{_sysconfdir}/agentrt/
@@ -661,6 +667,7 @@ test -x %{buildroot}%{_bindir}/airy-deb
 test -x %{buildroot}%{_bindir}/airy-pkg
 test -x %{buildroot}%{_bindir}/airy-locale
 test -x %{buildroot}%{_bindir}/airy-charset
+test -x %{buildroot}%{_bindir}/airymaxos-config-check
 test -x %{buildroot}%{_bindir}/airy-alert
 test -x %{buildroot}%{_bindir}/airy-alertd
 test -x %{buildroot}%{_bindir}/airy-backup
@@ -680,9 +687,12 @@ for airy_daemon in config_d logger_d macro_d; do
     test ! -L "${airy_dbin}"
     test "$(od -An -tx1 -N4 "${airy_dbin}" | tr -d ' \n')" = 7f454c46
 done
-for airy_conf in agentrt.conf logger.conf macro-superv.conf; do
+for airy_conf in agentrt.conf airy_ipc.conf logger.conf macro-superv.conf \
+    devstation.conf charset.conf; do
     test -s "%{buildroot}%{_sysconfdir}/agentrt/${airy_conf}"
 done
+grep -qx 'header_size = 128' \
+    %{buildroot}%{_sysconfdir}/agentrt/airy_ipc.conf
 grep -qx 'device = /dev/airy_superv' \
     %{buildroot}%{_sysconfdir}/agentrt/macro-superv.conf
 grep -q 'KERNEL=="airy_log", GROUP="airy-log", MODE="0660"' \
@@ -708,7 +718,8 @@ import incident.cli
 import agent.cli
 import memory.cli
 import devstation.cli
-import alert_d.cli'
+import alert_d.cli
+import configcheck.cli'
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 -B -c \
     'from devstation import config; got = config.load("%{buildroot}%{_sysconfdir}/agentrt/devstation.conf"); assert got == dict(config.DEFAULTS)'
 PYTHONPATH=%{buildroot}%{python3_sitelib} python3 -B \
@@ -1158,6 +1169,14 @@ if command -v systemctl >/dev/null 2>&1; then
     # 由 Kickstart 安装后脚本的 sysctl --system 承担。
     if [ -d /run/systemd/system ]; then
         systemctl restart systemd-sysctl >/dev/null 2>&1 || :
+        # OS-OPS-114：升级后校验配置；失败（退出码非 0/1）阻止 daemon
+        # 栈启动并已由工具发告警，避免带协议漂移的配置被拉起。
+        airy_cfg_rc=0
+        /usr/bin/airymaxos-config-check --all >/dev/null 2>&1 ||
+            airy_cfg_rc=$?
+        if [ "${airy_cfg_rc}" -ne 0 ] && [ "${airy_cfg_rc}" -ne 1 ]; then
+            systemctl stop agentrt.target >/dev/null 2>&1 || :
+        fi
     fi
 fi
 
@@ -1228,6 +1247,7 @@ fi
 %{_bindir}/airy-pkg
 %{_bindir}/airy-locale
 %{_bindir}/airy-charset
+%{_bindir}/airymaxos-config-check
 %{_bindir}/airy-alert
 %{_bindir}/airy-alertd
 %{_bindir}/airy-backup
@@ -1257,6 +1277,7 @@ fi
 %{_datadir}/airymax/crd/manifests/*.yaml
 %{_datadir}/airymax/crd/examples/*.yaml
 %attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/agentrt.conf
+%attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/airy_ipc.conf
 %attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/logger.conf
 %attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/devstation.conf
 %attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/macro-superv.conf
@@ -1283,7 +1304,7 @@ fi
 %{_datadir}/airymax/landlock/agent.conf
 %dir %{_sysconfdir}/airymaxos
 %dir %{_sysconfdir}/agentrt
-%config(noreplace) %{_sysconfdir}/agentrt/charset.conf
+%attr(0640, root, airy) %config(noreplace) %{_sysconfdir}/agentrt/charset.conf
 %config(noreplace) %{_sysconfdir}/sysctl.d/00-system-default.conf
 %config(noreplace) %{_sysconfdir}/sysctl.d/50-kernel-tuning.conf
 %config(noreplace) %{_sysconfdir}/sysctl.d/99-airymaxos-microcorert.conf
@@ -1303,6 +1324,7 @@ fi
 %{python3_sitelib}/airylocale
 %{python3_sitelib}/airycharset
 %{python3_sitelib}/airylib
+%{python3_sitelib}/configcheck
 %{python3_sitelib}/backup
 %{python3_sitelib}/incident
 %{python3_sitelib}/agent
@@ -1316,6 +1338,10 @@ fi
   修复镜像未持久化 kernel.panic/sysrq/看门狗与 vm.max_map_count、
   kernel.msgmni 低于契约下限的问题；升级 %post 重放 systemd-sysctl，
   装机由 Kickstart sysctl --system 应用。
+- 交付 /usr/bin/airymaxos-config-check 与 configcheck 包，闭合 CA-046：
+  校验 sysctl 三层、/etc/agentrt 必填项/权限/协议契约、systemd drop-in
+  资源下界与用户级强制参数覆盖；新增 airy_ipc.conf 并统一 charset.conf
+  为 0640 root:airy，首启与升级 %post 失败即告警并阻止 daemon 栈启动。
 * Wed Dec 16 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-20
 - 内核 Airy 徽章改从 io_uring SQE 命令区读取，空槽零标签走失败关闭，
   注入与策略求值面闭合；引导 TUI 直接写帧缓冲并以内置 CJK 位图显示中文，
