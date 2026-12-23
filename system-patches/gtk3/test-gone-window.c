@@ -8,15 +8,17 @@ static GdkWindow *
 make_window (void)
 {
   GdkWindowAttr attr = { 0, };
+  GdkScreen *screen = gdk_screen_get_default ();
 
   attr.window_type = GDK_WINDOW_TOPLEVEL;
   attr.width = 32;
   attr.height = 32;
   attr.wclass = GDK_INPUT_OUTPUT;
   attr.event_mask = GDK_EXPOSURE_MASK;
-  attr.wm_title = "gtk3-gone-window";
+  attr.title = "gtk3-gone-window";
 
-  return gdk_window_new (NULL, &attr, GDK_WA_TITLE);
+  return gdk_window_new (gdk_screen_get_root_window (screen),
+                         &attr, GDK_WA_TITLE);
 }
 
 int
@@ -34,7 +36,7 @@ main (int argc, char **argv)
 
   surface = gdk_window_create_similar_image_surface (window,
                                                      CAIRO_FORMAT_ARGB32,
-                                                     16, 16);
+                                                     16, 16, 1);
   g_assert_nonnull (surface);
   g_assert_cmpint (cairo_surface_status (surface), ==, CAIRO_STATUS_SUCCESS);
   g_assert_cmpint (cairo_image_surface_get_width (surface), ==, 16);
