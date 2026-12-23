@@ -57,6 +57,11 @@ class OutGuardTest(unittest.TestCase):
         res = self.guard(str(self.tool / ".."))
         self.assertEqual(res.returncode, 5, res.stderr)
 
+    def test_rejects_filesystem_root(self):
+        res = self.guard("/")
+        self.assertEqual(res.returncode, 5, res.stderr)
+        self.assertIn("文件系统根", res.stderr)
+
     def test_join_root_parent_emits_single_slash(self):
         script = '. "$1/scripts/lib/outdir.sh"; out_join / out'
         res = subprocess.run([BASH, "-c", script, "bash", str(self.tool)],

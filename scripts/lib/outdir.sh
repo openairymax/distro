@@ -70,6 +70,10 @@ out_norm()
         printf '%s: 输出目录不得以 . 或 .. 结尾: %s\n' "$prog" "$out" >&2
         exit 5
         ;;
+    /)
+        printf '%s: 输出目录不得为文件系统根: %s\n' "$prog" "$out" >&2
+        exit 5
+        ;;
     esac
     if [ ! -d "$parent" ]; then
         printf '%s: 输出目录的父目录不存在: %s\n' "$prog" "$parent" >&2
