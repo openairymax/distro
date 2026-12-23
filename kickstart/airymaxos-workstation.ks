@@ -149,6 +149,7 @@ nmcli radio wifi on >/dev/null 2>&1 || :
 nmcli -t -f DEVICE,TYPE device 2>/dev/null | while IFS= read -r nw_line; do
     airy_out "AIRYMAX-NET ${nw_line}"
 done
+airy_out "AIRYMAX-INSTALL-HANDOFF next=storage+packages serial=quiet-expected"
 %end
 %include /tmp/airymax-disk.ks
 

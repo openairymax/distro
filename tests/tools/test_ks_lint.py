@@ -137,6 +137,16 @@ class KsLintTest(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIn("# %airy-embed: disk-select.sh", text, path.name)
 
+    def test_workstation_handoff_marker(self):
+        path = (Path(__file__).resolve().parents[2] / "kickstart"
+                / "airymaxos-workstation.ks")
+        text = path.read_text(encoding="utf-8")
+        pre, rest = text.split("%pre", 1)[1].split("%end", 1)
+        self.assertIn("AIRYMAX-INSTALL-HANDOFF", pre)
+        self.assertLess(pre.index("AIRYMAX-NET"),
+                        pre.index("AIRYMAX-INSTALL-HANDOFF"))
+        self.assertTrue(rest.startswith("\n%include"))
+
     def test_storage_include_unbound(self):
         text = VALID.replace(
             "clearpart --all --initlabel\n"
