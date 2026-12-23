@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Decheng Li <lidecheng@spharx.cn>
+Date: Tue, 23 Dec 2026 09:50:00 +0800
+Subject: [PATCH] gdk: fall back to an image surface when the window is gone
+
+gdk_window_create_similar_image_surface() documents that it always
+returns a valid cairo surface, or a nil surface on allocation failure.
+On the X11 backend, however, ref_cairo_surface() returns NULL once the
+GdkWindow has been destroyed while a reference is still held, and that
+NULL is passed directly to cairo_surface_create_similar_image().
+
+An unrealize-time notify during IBus panel teardown hits exactly this
+path and crashes ibus-ui-gtk3 inside cairo. A destroyed window has no
+target surface to inherit from, but an image surface still satisfies
+the API contract and has no dependency on window system state.
+
+Use a standalone cairo image surface when the window surface cannot be
+referenced, and avoid destroying a NULL surface on the failure path.
+
+Signed-off-by: Decheng Li <lidecheng@spharx.cn>
+---
+ gdk/gdkwindow.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/gdk/gdkwindow.c b/gdk/gdkwindow.c
+index 62e0cf8..ad66d94 100644
+--- a/gdk/gdkwindow.c
++++ b/gdk/gdkwindow.c
+@@ -10272,12 +10272,14 @@ gdk_window_create_similar_image_surface (GdkWindow *     window,
+   else
+     {
+       window_surface = gdk_window_ref_impl_surface (window);
+-      surface =
+-        cairo_surface_create_similar_image (window_surface,
+-                                            format,
+-                                            width,
+-                                            height);
+-      cairo_surface_destroy (window_surface);
++      if (window_surface != NULL)
++        {
++          surface = cairo_surface_create_similar_image (window_surface,
++                                                        format, width, height);
++          cairo_surface_destroy (window_surface);
++        }
++      else
++        surface = cairo_image_surface_create (format, width, height);
+     }
+ 
+   if (scale == 0)
+-- 
+2.43.0

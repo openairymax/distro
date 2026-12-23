@@ -27,6 +27,9 @@
 #      dist，%{?dist} 会折叠成更低 EVR，求解器改用上游未打补丁的包；
 #      BuildRequires 必须全部列入 ci/container/build-packages.txt，构建容器
 #      按 rpmdb 解析依赖，漏列会在装配段才以 Failed build dependencies 暴露。
+#   7. 系统补丁配方（system-patches/*/*.spec）无台账条目，但 Release 仍必须
+#      写成「数字.基底发行标记.airyN」，且 BuildRequires 同样必须全列入容器
+#      工具链清单，防止第三方库重建在上游基底上静默失效。
 # ===========================================================================
 
 import argparse
@@ -284,9 +287,15 @@ def check_desktop(root, led, out):
          "台账 %s != 发行版 %s" % (_hit_ver(hit), want))
 
 
+def read_head(path):
+    """配方前置段文本：止于首个 %section，%define/%global 仍属前置段。"""
+    text = Path(path).read_text(encoding="utf-8")
+    return re.split(r"(?m)^%(?!define\b|global\b)", text, maxsplit=1)[0]
+
+
 def read_spec(path):
     """配方前置段的 Name/Version/Release；遇到第一个 % 段即停。"""
-    text = re.split(r"(?m)^%", Path(path).read_text(encoding="utf-8"), 1)[0]
+    text = read_head(path)
     tags = {}
     for hit in filter(None, map(SPEC_TAG.match, text.splitlines())):
         tags.setdefault(hit.group(1), hit.group(2))
@@ -329,10 +338,8 @@ def _rebuild_one(path, ledger, out):
 
 def read_br(path):
     """配方前置段声明的 BuildRequires 包名集合。"""
-    text = re.split(r"(?m)^%", Path(path).read_text(encoding="utf-8"),
-                    maxsplit=1)[0]
     return {hit.group(1).split()[0]
-            for hit in map(BR_TAG.match, text.splitlines()) if hit}
+            for hit in map(BR_TAG.match, read_head(path).splitlines()) if hit}
 
 
 def _manifest_pkgs(root):
@@ -356,6 +363,29 @@ def check_rebuild(root, pres, out):
         name = read_spec(path)[0]
         for pkg in sorted(read_br(path) - pkgs):
             bad(out, "ukui/br", "%s BuildRequires %s 未列入 %s"
+                % (name, pkg, BR_FILE))
+
+
+def _patch_rel(name, rel, tag, out):
+    shown = tag or "oeN"
+    if "%" in rel or not re.fullmatch(r"\d+\." + re.escape(shown)
+                                      + r"\.airy\d+", rel):
+        bad(out, "patch/release",
+            "%s Release=%s 应为 N.%s.airyN" % (name, rel, shown))
+
+
+def check_patches(root, out):
+    """系统库补丁配方：Release 带基底标记，BR 全在容器工具链清单。"""
+    tag = release_tag(read_base(root))
+    pkgs = _manifest_pkgs(root)
+    patch_dir = Path(root) / "distro/system-patches"
+    for path in sorted(patch_dir.glob("*/*.spec")):
+        name, _ver, rel = read_spec(path)
+        _patch_rel(name, rel, tag, out)
+        if pkgs is None:
+            continue
+        for pkg in sorted(read_br(path) - pkgs):
+            bad(out, "patch/br", "%s BuildRequires %s 未列入 %s"
                 % (name, pkg, BR_FILE))
 
 
@@ -414,6 +444,7 @@ def survey(root, path, base, out):
     check_desktop(root, led, out)
     pres = present_of(led)
     check_rebuild(root, pres, out)
+    check_patches(root, out)
     names = set(map(lambda c: c.get("name"), pres))
     try:
         groups, xroot = read_comps(

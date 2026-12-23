@@ -361,6 +361,43 @@ class DocsTest(unittest.TestCase):
         self.assertEqual(self.codes(), ["docs/recalc", "docs/feas"])
 
 
+class PatchTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        for sub in ("distro/lockfile", "distro/system-patches/demo"):
+            (self.root / sub).mkdir(parents=True)
+        (self.root / "distro/lockfile/base.yaml").write_text(
+            BASE_YAML, encoding="utf-8")
+        (self.root / "ci/container").mkdir(parents=True)
+        (self.root / "ci/container/build-packages.txt").write_text(
+            "meson\n", encoding="utf-8")
+        self.spec = self.root / "distro/system-patches/demo/demo.spec"
+        self.spec.write_text(
+            "Name: demo\nVersion: 1.0\nRelease: 2.oe2403sp3.airy1\n"
+            "BuildRequires: meson\n%description\ndemo\n", encoding="utf-8")
+
+    def failed(self):
+        out = []
+        ukui_check.check_patches(self.root, out)
+        return out
+
+    def test_accepts_base_tagged_release(self):
+        self.assertEqual(self.failed(), [])
+
+    def test_rejects_macro_release(self):
+        self.spec.write_text(self.spec.read_text(encoding="utf-8").replace(
+            "2.oe2403sp3.airy1", "2.oe2403sp3.airy1%{?dist}"), encoding="utf-8")
+        self.assertIn("patch/release", "\n".join(self.failed()))
+
+    def test_rejects_unlisted_build_require(self):
+        self.spec.write_text(self.spec.read_text(encoding="utf-8").replace(
+            "BuildRequires: meson", "BuildRequires: xorg-x11-server-Xvfb"),
+            encoding="utf-8")
+        self.assertIn("patch/br", "\n".join(self.failed()))
+
+
 class MainTest(unittest.TestCase):
 
     def setUp(self):
