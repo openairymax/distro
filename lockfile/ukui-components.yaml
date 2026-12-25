@@ -175,6 +175,12 @@ components:
     nvra: qt5-ukui-platformtheme-0:3.1.4-2.oe2403sp3.x86_64
     role: UKUI 的 Qt 平台主题插件，ukui-session 以 QT_QPA_PLATFORMTHEME=ukui 按名加载
     reason: ukui-session 未声明该依赖，求解不会带入；缺席时 Qt 回退 hicolor，系统图标主题整体失效（桌面无图标、控制中心黑块）。包名不带 ukui 前缀，只看命名空间会漏判；硬依赖 qt5-styles-ukui 由求解带入，不另登记
+  - name: peony
+    state: present
+    segment: EPOL/main
+    nvra: peony-0:3.10.0-8.oe2403sp3.x86_64
+    role: 默认文件管理器与桌面图标宿主
+    reason: 包名不带 ukui 前缀，只靠命名空间过滤会漏判；进闭包必须逐字登记。distro/ukui-patches/peony 重建打补丁（HW-23 侧边栏线程生命周期）
   - name: ukui-desktop-environment
     state: available
     segment: EPOL/main

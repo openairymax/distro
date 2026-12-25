@@ -1,0 +1,115 @@
+diff --git a/libpeony-qt/model/side-bar-file-system-item.cpp b/libpeony-qt/model/side-bar-file-system-item.cpp
+index 65b5bb1..597db42 100644
+--- a/libpeony-qt/model/side-bar-file-system-item.cpp
++++ b/libpeony-qt/model/side-bar-file-system-item.cpp
+@@ -627,11 +627,10 @@ void SideBarFileSystemItem::unmount()
+     connect(currentThread,&QThread::started,syncThread,&SyncThread::parentStartedSlot);
+     connect(syncThread,&SyncThread::syncFinished,this,[=](){
+         m_volume.unmount();
+-        syncThread->disconnect(this);
+-        syncThread->deleteLater();
+-        currentThread->disconnect(SIGNAL(started()));
+-        //currentThread->deleteLater();
++        currentThread->quit();
+     });
++    connect(currentThread,&QThread::finished,syncThread,&QObject::deleteLater);
++    connect(currentThread,&QThread::finished,currentThread,&QObject::deleteLater);
+     currentThread->start();
+ }
+ 
+@@ -643,11 +642,10 @@ void SideBarFileSystemItem::eject(GMountUnmountFlags ejectFlag)
+     connect(currentThread,&QThread::started,syncThread,&SyncThread::parentStartedSlot);
+     connect(syncThread,&SyncThread::syncFinished,this,[=](){
+         m_volume.eject(ejectFlag);
+-        syncThread->disconnect(this);
+-        syncThread->deleteLater();
+-        currentThread->disconnect(SIGNAL(started()));
+-        //currentThread->deleteLater();
++        currentThread->quit();
+     });
++    connect(currentThread,&QThread::finished,syncThread,&QObject::deleteLater);
++    connect(currentThread,&QThread::finished,currentThread,&QObject::deleteLater);
+     currentThread->start();
+ }
+ 
+diff --git a/libpeony-qt/model/side-bar-net-work-item.cpp b/libpeony-qt/model/side-bar-net-work-item.cpp
+index 07dd6ea..ea5f751 100644
+--- a/libpeony-qt/model/side-bar-net-work-item.cpp
++++ b/libpeony-qt/model/side-bar-net-work-item.cpp
+@@ -170,10 +170,10 @@ void SideBarNetWorkItem::unmount()
+     connect(currentThread,&QThread::started,syncThread,&SyncThread::parentStartedSlot);
+     connect(syncThread,&SyncThread::syncFinished,this,[=](){
+         realUnmount();
+-        syncThread->disconnect(this);
+-        syncThread->deleteLater();
+-        currentThread->disconnect(SIGNAL(started()));
++        currentThread->quit();
+     });
++    connect(currentThread,&QThread::finished,syncThread,&QObject::deleteLater);
++    connect(currentThread,&QThread::finished,currentThread,&QObject::deleteLater);
+     currentThread->start();
+ }
+ 
+@@ -245,7 +245,6 @@ void SideBarNetWorkItem::querySharedFolders()
+ 
+     connect(thread, &SharedDirectoryInfoThread::querySharedInfoFinish, this, [=](QHash<QString,QString> sharedFolderInfoMap)
+     {
+-        delete thread;
+         QHash<QString, QString>::iterator iter;
+         for(iter = sharedFolderInfoMap.begin();iter != sharedFolderInfoMap.end();iter++){
+             QString sharePath=iter.value();
+@@ -260,6 +259,7 @@ void SideBarNetWorkItem::querySharedFolders()
+         }
+     });
+ 
++    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+     thread->start();
+ }
+ 
+diff --git a/libpeony-qt/sync-thread.cpp b/libpeony-qt/sync-thread.cpp
+index f35c3b2..a35bac6 100644
+--- a/libpeony-qt/sync-thread.cpp
++++ b/libpeony-qt/sync-thread.cpp
+@@ -37,6 +37,8 @@ void SyncThread::parentStartedSlot()
+ {
+     if (mUri == "file:///"
+             || mUri == "computer:///root.link") {
++        QMetaObject::invokeMethod(QThread::currentThread(), "quit",
++                                  Qt::QueuedConnection);
+         return;
+     }
+ 
+diff --git a/src/control/intel/intel-side-bar-file-system-item.cpp b/src/control/intel/intel-side-bar-file-system-item.cpp
+index 539f859..eaca5d5 100644
+--- a/src/control/intel/intel-side-bar-file-system-item.cpp
++++ b/src/control/intel/intel-side-bar-file-system-item.cpp
+@@ -340,11 +340,10 @@ void SideBarFileSystemItem::unmount()
+     connect(currentThread,&QThread::started,syncThread,&Peony::SyncThread::parentStartedSlot);
+     connect(syncThread,&Peony::SyncThread::syncFinished,this,[=](){
+         realUnmount();
+-        syncThread->disconnect(this);
+-        syncThread->deleteLater();
+-        currentThread->disconnect(SIGNAL(started()));
+-        //currentThread->deleteLater();
++        currentThread->quit();
+     });
++    connect(currentThread,&QThread::finished,syncThread,&QObject::deleteLater);
++    connect(currentThread,&QThread::finished,currentThread,&QObject::deleteLater);
+     currentThread->start();
+ }
+ 
+@@ -356,11 +355,10 @@ void SideBarFileSystemItem::eject(GMountUnmountFlags ejectFlag)
+     connect(currentThread,&QThread::started,syncThread,&Peony::SyncThread::parentStartedSlot);
+     connect(syncThread,&Peony::SyncThread::syncFinished,this,[=](){
+         realEject(ejectFlag);
+-        syncThread->disconnect(this);
+-        syncThread->deleteLater();
+-        currentThread->disconnect(SIGNAL(started()));
+-        //currentThread->deleteLater();
++        currentThread->quit();
+     });
++    connect(currentThread,&QThread::finished,syncThread,&QObject::deleteLater);
++    connect(currentThread,&QThread::finished,currentThread,&QObject::deleteLater);
+     currentThread->start();
+ }
+ 
