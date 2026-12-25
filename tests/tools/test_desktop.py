@@ -108,6 +108,8 @@ ASSETS = (
     ("desktop/glib-2.0/schemas/99-airymaxos-default.gschema.override",
      "%{_datadir}/glib-2.0/schemas/"
      "99-airymaxos-default.gschema.override"),
+    ("desktop/fontconfig/65-airymaxos-sans.conf",
+     "%{_sysconfdir}/fonts/conf.d/65-airymaxos-sans.conf"),
     ("desktop/fontconfig/66-airymaxos-monospace.conf",
      "%{_sysconfdir}/fonts/conf.d/66-airymaxos-monospace.conf"),
     ("desktop/skel/airymax-panel.conf",
@@ -268,6 +270,10 @@ class DesktopAssetTest(unittest.TestCase):
                                   "/usr/share/applications/firefox.desktop"})
         self.assertIn("taskbar", panel["panel1"]["plugins"])
         self.assertIn("kylin-nm", panel["statusnotifier"]["showApp"])
+        # 时钟与夜间模式属于右侧状态区：放在 Left 会在逻辑上落进任务栏
+        # 那一组，面板重排或新用户首次生成配置时位置随插件遍历顺序漂移。
+        self.assertEqual(panel["calendar"]["alignment"], "Right")
+        self.assertEqual(panel["nightmode"]["alignment"], "Right")
 
     def test_wallpaper_path_is_single_source(self):
         xml = ET.parse(self.asset(
@@ -318,18 +324,34 @@ class DesktopAssetTest(unittest.TestCase):
             "desktop/glib-2.0/schemas/99-airymaxos-default.gschema.override"))
         self.assertEqual(list(override.sections()),
                          ["org.mate.background", "org.mate.interface",
+                          "org.ukui.style",
                           "org.freedesktop.ibus.general",
                           "com.github.libpinyin.ibus-libpinyin.libpinyin"])
         self.assertEqual(list(override["org.mate.background"]),
                          ["picture-filename"])
         self.assertEqual(list(override["org.mate.interface"]),
-                         ["icon-theme", "monospace-font-name"])
+                         ["icon-theme", "font-name", "document-font-name",
+                          "monospace-font-name"])
+        self.assertEqual(
+            override["org.mate.interface"]["font-name"].strip("'\""),
+            "Noto Sans CJK SC 11")
+        self.assertEqual(
+            override["org.mate.interface"]["document-font-name"].strip("'\""),
+            "Noto Sans CJK SC 11")
         self.assertEqual(
             override["org.mate.interface"]["monospace-font-name"].strip("'\""),
             "Noto Sans Mono CJK SC 12")
         self.assertEqual(
             override["org.mate.interface"]["icon-theme"].strip("'\""),
             "ukui")
+        style = override["org.ukui.style"]
+        self.assertEqual(list(style),
+                         ["system-font", "system-font-size",
+                          "icon-theme-name"])
+        self.assertEqual(style["system-font"].strip("'\""),
+                         "Noto Sans CJK SC")
+        self.assertEqual(style["system-font-size"].strip("'\""), "11")
+        self.assertEqual(style["icon-theme-name"].strip("'\""), "ukui")
         # 默认引擎取 preload-engines 首位：列表为空时 ibus 只加载系统 XKB
         # 布局，中文引擎已安装却不在会话里，表现即「没有输入法」。
         engines = override["org.freedesktop.ibus.general"]
@@ -344,6 +366,21 @@ class DesktopAssetTest(unittest.TestCase):
         self.assertEqual(pinyin["lookup-table-page-size"], "7")
         self.assertEqual(pinyin["fuzzy-pinyin-an-ang"], "false")
         self.assertEqual(pinyin["fuzzy-pinyin-z-zh"], "true")
+
+    def test_sans_alias_prefers_noto_cjk(self):
+        # 通用正文族落到 DejaVu Sans 时，西文与汉字分属两套度量，GTK 与
+        # 浏览器里的行高、字距对不齐；与 gschema 的字体声明保持一致。
+        path = self.asset("desktop/fontconfig/65-airymaxos-sans.conf")
+        root = ET.parse(path).getroot()
+        rule = root.find("match")
+        self.assertIsNotNone(rule)
+        self.assertEqual(rule.get("target"), "pattern")
+        self.assertEqual(rule.findtext("test/string"), "sans-serif")
+        edit = rule.find("edit")
+        self.assertEqual(edit.get("name"), "family")
+        self.assertEqual(edit.get("mode"), "prepend")
+        self.assertEqual(edit.get("binding"), "strong")
+        self.assertEqual(edit.findtext("string"), "Noto Sans CJK SC")
 
     def test_monospace_alias_prefers_noto_cjk(self):
         # 终端按通用族名 Monospace 查 fontconfig；不把它改指 Noto Sans

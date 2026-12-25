@@ -969,7 +969,7 @@ grep -qxF ': >"$AIRY_SESSION_DIR/.logout-request.new" 2>/dev/null || exit 0' \
 test -f %{buildroot}%{_unitdir}/airy-boot-mount.service
 grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 基础挂载 3 root,boot,efi /usr/lib/airymaxos/scripts/boot_mount.sh' \
     %{buildroot}%{_unitdir}/airy-boot-mount.service
-grep -qxF 'Before=airy-disk-mount.service agentrt.target multi-user.target' \
+grep -qxF 'Before=agentrt-firstboot.service airy-disk-mount.service agentrt.target multi-user.target' \
     %{buildroot}%{_unitdir}/airy-boot-mount.service
 uc_ok %{buildroot}%{_unitdir}/airy-boot-mount.service 3
 grep -qxF 'disable airy-boot-mount.service' \
@@ -1003,7 +1003,7 @@ grep -qxF 'disable airymax-net-doctor.service' \
 test -f %{buildroot}%{_unitdir}/airy-disk-mount.service
 grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 数据分区 4 - /usr/bin/airy-disk mount' \
     %{buildroot}%{_unitdir}/airy-disk-mount.service
-grep -qxF 'Before=agentrt.target multi-user.target' \
+grep -qxF 'Before=agentrt.target multi-user.target airy-rt-bandwidth.service' \
     %{buildroot}%{_unitdir}/airy-disk-mount.service
 test -f %{buildroot}%{_unitdir}/airy-disk-health.service
 grep -qxF 'ConditionPathIsMountPoint=/data' \
@@ -1017,7 +1017,7 @@ grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 运行时带宽 3 s
 uc_ok %{buildroot}%{_unitdir}/airy-rt-bandwidth.service 3
 ! grep -q '^ExecStartPost=' \
     %{buildroot}%{_unitdir}/airy-rt-bandwidth.service
-grep -qxF 'Before=agentrt.target rtkit-daemon.service user@.service display-manager.service' \
+grep -qxF 'Before=agentrt.target rtkit-daemon.service user@.service display-manager.service airy-rt-memcap.service' \
     %{buildroot}%{_unitdir}/airy-rt-bandwidth.service
 test -f %{buildroot}%{_unitdir}/airy-rt-memcap.service
 grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 换页上限 3 layout,steps /usr/bin/airy-rt-cap memcap --apply' \
@@ -1037,7 +1037,7 @@ grep -qxF 'disable airy-rt-memcap.timer' \
 test -f %{buildroot}%{_unitdir}/airy-rt-coexist.service
 grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 桌面RT共存 - mode,weight,current,applied /usr/bin/airy-rt-cap coexist --apply' \
     %{buildroot}%{_unitdir}/airy-rt-coexist.service
-grep -qxF 'Before=display-manager.service' \
+grep -qxF 'Before=agentrt.target display-manager.service' \
     %{buildroot}%{_unitdir}/airy-rt-coexist.service
 test -f %{buildroot}%{_unitdir}/airy-rt-coexist.timer
 grep -qxF 'OnUnitInactiveSec=60s' \
@@ -1052,7 +1052,7 @@ test -f %{buildroot}%{_unitdir}/airy-power.service
 grep -qxF 'ExecStart=/usr/lib/airymaxos/scripts/stage_run.sh 电源与热治理 3 landed,cap,severity,charge /usr/bin/airy-power apply' \
     %{buildroot}%{_unitdir}/airy-power.service
 uc_ok %{buildroot}%{_unitdir}/airy-power.service 3
-grep -qxF 'Before=agentrt.target display-manager.service' \
+grep -qxF 'Before=agentrt.target display-manager.service airy-rt-coexist.service' \
     %{buildroot}%{_unitdir}/airy-power.service
 grep -qE '^RuntimeDirectory=([^ ]+ +)*airy-power( |$)' \
     %{buildroot}%{_unitdir}/airy-power.service
@@ -1074,7 +1074,7 @@ grep -qxF 'disable airy-disk-health.timer' \
 grep -qxF 'disable airy-llm.service' \
     %{buildroot}%{_presetdir}/90-airymax.preset
 grep -qF 'Requires=sysinit.target ' %{buildroot}%{_unitdir}/agentrt.target
-grep -qxF 'Before=agentrt.target multi-user.target' \
+grep -qxF 'Before=airy-disk-mount.service agentrt.target multi-user.target' \
     %{buildroot}%{_unitdir}/agentrt-firstboot.service
 test -f %{buildroot}%{_presetdir}/90-airymax.preset
 grep -qxF 'disable agentrt.target' \

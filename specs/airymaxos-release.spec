@@ -164,6 +164,7 @@ Source60:       ukui-search-systemdbus.dbus
 Source61:       ter-132n.psf.gz
 Source62:       LICENSE-terminus
 Source63:       66-airymaxos-monospace.conf
+Source64:       65-airymaxos-sans.conf
 
 Provides:       system-release
 Provides:       system-release(releasever)
@@ -488,6 +489,12 @@ install -m 0644 %{SOURCE11} \
 install -d -m 0755 %{buildroot}%{_sysconfdir}/fonts/conf.d
 install -m 0644 %{SOURCE63} \
     %{buildroot}%{_sysconfdir}/fonts/conf.d/66-airymaxos-monospace.conf
+
+# 正文族：Sans 在 fontconfig 里落到 DejaVu Sans，汉字再逐字回退，西文与
+# 汉字行高、字宽不一致，GTK 窗口与 Qt 窗口看起来像两套排版。把通用族
+# sans-serif 的首选改成 Noto Sans CJK SC，与 gschema 的字体声明同源。
+install -m 0644 %{SOURCE64} \
+    %{buildroot}%{_sysconfdir}/fonts/conf.d/65-airymaxos-sans.conf
 
 # 面板落点：ukui-panel 3.1 没有 quicklaunch 插件，首启动生成的 taskbar 组
 # 只有一条空的 apps\size=0，于是面板上既没有文件管理器也没有浏览器，而
@@ -1158,6 +1165,7 @@ fi
 %{_datadir}/plymouth/themes/default.plymouth
 %{_datadir}/ukui-background-properties/airymaxos-default.xml
 %{_datadir}/glib-2.0/schemas/99-airymaxos-default.gschema.override
+%{_sysconfdir}/fonts/conf.d/65-airymaxos-sans.conf
 %{_sysconfdir}/fonts/conf.d/66-airymaxos-monospace.conf
 %{_datadir}/backgrounds/airymaxos/qilian_photo_from_zhenyi.jpg
 %{_datadir}/backgrounds/airymaxos/clouds_moonlight_photo_from_lidecheng.jpg

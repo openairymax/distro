@@ -16,6 +16,14 @@ picture-filename='/usr/share/backgrounds/airymaxos/qilian_photo_from_zhenyi.jpg'
 [org.mate.interface]
 icon-theme='ukui'
 
+# GTK 正文族与字号对齐 UKUI 的 Qt 系统字体。schema 默认是 Sans 10，
+# fontconfig 先落到 DejaVu Sans，汉字再逐字回退到 CJK 字体，两套字体的
+# 西文字宽与行高都不同；同一桌面上 GTK 窗口比 Qt 窗口小一号、行距也紧一截
+# （2026-12-25 用户反馈）。fontconfig/65-airymaxos-sans.conf 把通用族
+# sans-serif 的前缀改成同一字体，三处合起来才是同一套排版度量。
+font-name='Noto Sans CJK SC 11'
+document-font-name='Noto Sans CJK SC 11'
+
 # 终端等宽字体。镜像里此前没有任何等宽 CJK 族：mate-terminal 的
 # org.mate.interface monospace-font-name 默认是 Monospace 10，fontconfig
 # 解析成 DejaVu Sans Mono，汉字再回退到文泉驿；文泉驿不是等宽族，汉字步进
@@ -24,6 +32,14 @@ icon-theme='ukui'
 # 桌面组必备；这里同时是 GTK/Qt 等宽文本的单一事实来源，mate-terminal 在
 # use-system-font=true（profile 默认）下直接取本键。
 monospace-font-name='Noto Sans Mono CJK SC 12'
+
+# UKUI 的 Qt 系统字体与图标主题显式写死，与上面的 GTK 键共用同一组取值。
+# 不依赖 ukui-style 包升级时的 schema 默认值，也避免只改 GTK 侧后两套工具
+# 包各写各的字体族与字号。
+[org.ukui.style]
+system-font='Noto Sans CJK SC'
+system-font-size='11'
+icon-theme-name='ukui'
 
 # 默认输入法：preload-engines 为空时 ibus 只加载系统 XKB 布局（xkb:us::eng），
 # libpinyin 引擎虽已安装却不在会话里，用户看到的就是「没有输入法」。登录后
