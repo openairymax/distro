@@ -430,9 +430,39 @@ dl_seal()
     mv -f "${tmp}" "${dst}"
 }
 
+# src_urls URL —— 上游源的可尝试镜像序列。repo/mirrors.list 是仓库镜像根的
+# 唯一声明处；源 URL 落在首个镜像根下时，同一相对路径依次映射到其余根，
+# 让被限速的主源失败后能换镜像续传，摘要仍由配方钉住。
+src_urls()
+{
+    local url="$1" root="" line rel
+    printf '%s\n' "${url}"
+    [ -f "${DISTRO_ROOT}/repo/mirrors.list" ] || return 0
+    while IFS= read -r line; do
+        case "${line}" in
+        https://*) root="${line%/}"; break ;;
+        esac
+    done < "${DISTRO_ROOT}/repo/mirrors.list"
+    [ -n "${root}" ] || return 0
+    case "${url}" in
+    "${root}/"*) ;;
+    *) return 0 ;;
+    esac
+    rel="${url#"${root}/"}"
+    while IFS= read -r line; do
+        case "${line}" in
+        https://*)
+            line="${line%/}"
+            [ "${line}" = "${root}" ] || printf '%s/%s\n' "${line}" "${rel}"
+            ;;
+        esac
+    done < "${DISTRO_ROOT}/repo/mirrors.list"
+}
+
 dl_src()
 {
-    local url="$1" sum="$2" dst="$3" tmp try
+    local url="$1" sum="$2" dst="$3" tmp try pick
+    local -a urls=()
     if [ -f "${dst}" ] && digest_ok "${dst}" "${sum}"; then
         return 0
     fi
@@ -440,10 +470,13 @@ dl_src()
     mkdir -p "$(dirname "${dst}")"
     tmp="$(dirname "${dst}")/.$(basename "${dst}").part.$$"
     rm -f "${tmp}"
+    mapfile -t urls < <(src_urls "${url}")
+    [ "${#urls[@]}" -gt 0 ] || urls=("${url}")
     try=0
     while [ "${try}" -lt "${SRC_TRIES}" ]; do
+        pick="${urls[$((try % ${#urls[@]}))]}"
         try=$((try + 1))
-        if dl_once "${url}" "${tmp}"; then
+        if dl_once "${pick}" "${tmp}"; then
             dl_seal "${tmp}" "${sum}" "${dst}"
             return 0
         fi

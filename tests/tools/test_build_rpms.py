@@ -121,6 +121,25 @@ CURL_FAIL = """\
 exit 7
 """
 
+# 主源一律失败、其余镜像交付完整内容：验证源地址按 mirrors.list 换根。
+CURL_SWITCH = """\
+#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+    -o) shift; out=$1 ;;
+    https://*) url=$1 ;;
+    esac
+    shift
+done
+[ -n "$out" ] && [ -n "$url" ] || exit 2
+[ -n "${CURL_LOG:-}" ] && printf '%s\\n' "$url" >> "$CURL_LOG"
+case "$url" in
+https://repo.openeuler.org/*) exit 7 ;;
+*) printf 'payload\\n' > "$out" ;;
+esac
+"""
+
 # 三段式假 curl：前两轮各交付一段并以 18（传输中断）退出，第三轮补齐尾段。
 # 每轮的偏移由 STATE 文件的行数决定，模拟服务端按 Range 从断点续发。
 CURL_STEP = """\
@@ -464,6 +483,32 @@ class BuildRpmsTest(unittest.TestCase):
         res = self.run_script("--out", str(self.out), "--spec", str(self.spec))
         self.assertEqual(res.returncode, 5)
         self.assertIn("https", res.stderr)
+
+    def test_source_rpm_switches_mirror(self):
+        """主源不可用时按 mirrors.list 换根续传，摘要仍由配方钉住。"""
+        self.full()
+        self.tools(("curl", CURL_SWITCH), ("rpm2cpio", RPM2CPIO),
+                   ("cpio", CPIO))
+        digest = hashlib.sha256(PAYLOAD).hexdigest()
+        url = ("https://repo.openeuler.org/openEuler-24.03-LTS-SP3/"
+               "EPOL/main/source/Packages/demo-1.0-1.src.rpm")
+        self.spec.write_text(
+            SPEC.replace(
+                "Source0:        demo.conf",
+                f"# spec-lint: source-rpm demo.conf {url} {digest}\n"
+                "Source0:        demo.conf"),
+            encoding="utf-8")
+        (self.specs / "demo.conf").unlink()
+        log = self.root / "curl.log"
+        res = self.run_script("--out", str(self.out), "--spec", str(self.spec),
+                              "--arch", "x86_64", CURL_LOG=str(log))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        urls = log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(urls[0].startswith(
+            "https://repo.openeuler.org/openEuler-24.03-LTS-SP3/"))
+        self.assertTrue(any("mirrors." in u for u in urls), urls)
+        staged = (self.out / "work" / "rpmbuild" / "SOURCES" / "demo.conf")
+        self.assertEqual(staged.read_bytes(), PAYLOAD)
 
     def test_source_rpm_member(self):
         self.full()
