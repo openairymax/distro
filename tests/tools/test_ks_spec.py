@@ -198,6 +198,16 @@ class KsSpecTest(unittest.TestCase):
         self.assertEqual(res.returncode, 5)
         self.assertIn("需 --comps 展开", res.stderr)
 
+    def test_cli_needs(self):
+        res = subprocess.run([PYTHON, str(SCRIPT), "needs", "--comps",
+                              str(COMPS), str(KS)],
+                             text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        names = res.stdout.splitlines()
+        self.assertEqual(names, sorted(need_pkgs()))
+        self.assertIn("airymaxos-kernel-devel", names)
+        self.assertFalse([n for n in names if n.startswith("@")])
+
     def test_cli_envs(self):
         res = subprocess.run([PYTHON, str(SCRIPT), "envs", str(KS)],
                              text=True, capture_output=True)

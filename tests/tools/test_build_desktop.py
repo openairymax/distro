@@ -353,6 +353,41 @@ class BuildDesktopTest(unittest.TestCase):
                     "payload-manifest.txt").read_text(encoding="utf-8")
         self.assertIn(f"count={TOTAL}", manifest)
 
+    def test_closure_replay_rejects_stale_request(self):
+        """清单满足池但缺当前配方的请求包时，必须回落在线求解。
+
+        验收补贴把 strace 加进配置后，上一轮普通构建留下的清单仍能逐项
+        对上池，却装不出 strace；重放必须核对装机请求，不能等装配段才失败。
+        """
+        self.tools()
+        self.stock()
+        pool = self.root / "pool"
+        first = self.build("--arch", "x86_64", "--closure",
+                           CLOSURE_POOL=str(pool))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        lock = self.lock_of(self.payload_pkgs(), self.root / "closure.lock")
+        ks2 = self.root / "accept.ks"
+        ks2.write_text(KS.read_text(encoding="utf-8").replace(
+            "-kylin-ai*\n%end", "-kylin-ai*\nstrace\n%end", 1),
+            encoding="utf-8")
+        out = self.root / "accept"
+        out.mkdir()
+        log = self.root / "dnf.log"
+        res = self.run_script("--iso", str(self.base), "--ks", str(ks2),
+                              "--out", str(out), "--rpms", str(self.rpms),
+                              "--arch", "x86_64", "--closure",
+                              "--closure-lock", str(lock),
+                              CLOSURE_POOL=str(pool),
+                              FAKE_DNF_LOG=str(log))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("未命中离线重放", res.stderr)
+        self.assertIn("无法满足装机请求 strace", res.stderr)
+        self.assertIn("strace", log.read_text(encoding="utf-8"))
+        clog = (out / "logs" / "closure.log").read_text(encoding="utf-8")
+        self.assertIn("求解尝试", clog)
+        pkgs = out / "payload" / "airymax" / "Packages"
+        self.assertTrue(list(pkgs.glob("strace-*.rpm")))
+
     def test_closure_env_lock_replays(self):
         """清单只经 CLOSURE_LOCK 环境变量传入时同样离线重放。
 

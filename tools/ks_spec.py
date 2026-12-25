@@ -552,6 +552,12 @@ def emit_envs(text: str) -> None:
         print(eid)
 
 
+def emit_needs(text: str, comps: Path) -> None:
+    picked, named = need_split(pkgs(text), comps)
+    for name in sorted(picked | named):
+        print(name)
+
+
 def parse(argv: list[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         prog="ks_spec.py", description="提取安装配方规格")
@@ -568,6 +574,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     ins.add_argument("--arch", default="x86_64",
                      choices=["x86_64", "aarch64"])
     ins.add_argument("file", type=Path)
+    nds = sub.add_parser("needs")
+    nds.add_argument("--comps", required=True, type=Path)
+    nds.add_argument("file", type=Path)
     ver = sub.add_parser("verify")
     ver.add_argument("--env", required=True)
     ver.add_argument("dir", type=Path)
@@ -585,6 +594,8 @@ def _emit(args: argparse.Namespace, text: str) -> None:
         emit_envs(text)
     elif args.cmd == "install":
         sys.stdout.write(project(text, args.arch))
+    elif args.cmd == "needs":
+        emit_needs(text, args.comps)
     else:
         emit_pkgs(text, args.comps)
 

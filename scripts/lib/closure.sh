@@ -79,8 +79,9 @@
 #
 # 清单由 CLOSURE_LOCK_WRITE=1 在成功收割后写出。它有两个落点：源码树里
 # 人工 review 过的那一份（构建端只读），以及 CI 池目录里由上一轮写出、
-# 随缓存保存的那一份。池与清单不一致时（新增依赖、换了快照）自动回落到
-# 在线求解，不带病产出镜像。清单描述的是整轮事务，自建包也在其中；它们的
+# 随缓存保存的那一份。池与清单不一致时（新增依赖、换了快照），或清单
+# 满足池却覆盖不了当前配方的装机请求（如验收补贴新增的包）时，自动回落
+# 到在线求解，不带病产出镜像。清单描述的是整轮事务，自建包也在其中；它们的
 # 字节只来自当轮载荷，池不缓存（cl_pool_init 与 pc_absorb），重放时按
 # CL_OWN 分流核对。
 #
@@ -161,6 +162,7 @@ readonly -a CL_DNF_OPTS=(
 . "${CL_ROOT}/scripts/lib/payload_cache.sh"
 
 CL_SPECS=()
+CL_NEEDS=()
 CL_EXCL=()
 CL_EXCLS=()
 CL_EXCL_ARG=""
@@ -336,6 +338,17 @@ closure_specs()
         esac
     done < <(python3 "$CL_SPEC" pkgs --comps "$CL_COMPS" "$1")
     [ "${#CL_SPECS[@]}" -gt 0 ]
+}
+
+# closure_needs KS —— 装机请求展开成真实包名（组内默认成员 + 显式包）。
+# 离线重放只按清单 NEVRA 点名，清单是否满足当前配方的请求必须单独核对；
+# 验收补贴把 strace 加进 %packages 后，旧清单仍能通过「池与清单吻合」
+# 校验，却装不出 strace，直到装配段的 resolve 才失败。
+closure_needs()
+{
+    CL_NEEDS=()
+    mapfile -t CL_NEEDS < <(python3 "$CL_SPEC" needs --comps "$CL_COMPS" "$1")
+    [ "${#CL_NEEDS[@]}" -gt 0 ]
 }
 
 # cl_boot ARCH —— 引导链的二进制包名。装机阶段 anaconda 通过 GRUB2.packages
@@ -1301,6 +1314,25 @@ cl_boot_check()
     fi
 }
 
+# cl_need_check PKG —— 载荷是否覆盖当前配方展开出的全部包名。跳过项按
+# 同一份 glob 豁免；其余请求逐个按文件名或 Provides 核对，缺一即判失败。
+cl_need_check()
+{
+    local pkg="$1" name
+    local -a req=() miss=()
+
+    for name in "${CL_NEEDS[@]}"; do
+        cl_skip "$name" && continue
+        req+=("$name")
+    done
+    [ "${#req[@]}" -gt 0 ] || return 0
+    mapfile -t miss < <(cl_miss "$pkg" "${req[@]}")
+    if [ "${#miss[@]}" -gt 0 ]; then
+        printf 'closure: 载荷无法满足装机请求 %s\n' "${miss[*]}" >&2
+        return 1
+    fi
+}
+
 cl_audit()
 {
     local dl="$1" pkg="$2" rpm base lack=0
@@ -1312,7 +1344,8 @@ cl_audit()
         fi
     done < <(find "$dl" -maxdepth 1 -type f -name '*.rpm')
     [ "$lack" -eq 0 ] || return 1
-    cl_boot_check "$pkg"
+    cl_boot_check "$pkg" || return 1
+    cl_need_check "$pkg"
 }
 
 # cl_fetch_replay ARCH PKG WORK LOG —— 池与清单吻合就先离线重放：跨境链路对
@@ -1344,7 +1377,6 @@ cl_fetch_solve()
     cl_canon "$ks"
     cl_probe
     cl_roots
-    closure_specs "$ks" || return 1
     cl_args "$arch" || return 1
     # 池必须在求解前建好索引：reposdir 里所有 *.repo 都参与同一次求解，
     # 池以 cost=1 优先提供已有 NEVRA，远端只补差异。索引之前先按清单核对
@@ -1413,6 +1445,8 @@ closure_fetch()
     rm -rf "$work"
     mkdir -p "${work}/repos"
     cl_arch "$arch" || return 1
+    closure_specs "$ks" || return 1
+    closure_needs "$ks" || return 1
     if cl_fetch_replay "$arch" "$pkg" "$work" "$log"; then
         return 0
     fi
