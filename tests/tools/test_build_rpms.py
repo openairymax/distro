@@ -498,7 +498,7 @@ class BuildRpmsTest(unittest.TestCase):
                               "--arch", "x86_64", CURL_LOG=str(log))
         self.assertEqual(res.returncode, 0, res.stderr)
         args = log.read_text(encoding="utf-8").splitlines()
-        for flag in ("--http1.1", "--speed-limit", "-C"):
+        for flag in ("--http1.1", "--speed-limit", "--max-time", "-C"):
             self.assertIn(flag, args)
 
     def test_source_fetch_resumes_after_cut(self):

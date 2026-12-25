@@ -70,9 +70,10 @@ START_EPOCH=0
 
 # 单个源的重试轮数：上游 CDN 每轮只给几 MB 就以 curl 18 收尾时，只有续传
 # 才会收敛。轮数按 26 MB 的 ukui src.rpm 与实测每轮约 3.4 MB 定：12 轮
-# 留出一倍余量，同时把最坏等待限制在十几分钟内。
+# 留出一倍余量；单轮总时限 180 s 把最坏等待限制在约 37 分钟内。
 readonly SRC_TRIES=12
 readonly SRC_DELAY=5
+readonly SRC_MAXTIME=180
 
 usage()
 {
@@ -390,11 +391,16 @@ check_src_url()
 # 都从零开始，期望总进度是「每轮均分」而非累加，26 MB 的 ukui src.rpm 在
 # run 44549305771 就是这样连断六轮、44 分钟后整轮作废。接续把每轮已得
 # 的字节留在同一个 .part 上，中断只损失一个区间。
+#
+# --max-time 给单轮封顶：低速阈值只拦「完全不来数据」，服务端慢速滴漏或
+# 挂起时一轮仍可停在同一字节十几分钟，run 51741326827 的 aarch64 腿因此
+# 把 rpm 段拖到 2 h 10 min 并触发组装预算门禁。封顶后断点仍由下一轮接续，
+# 进度不丢，最坏等待可控。
 dl_once()
 {
     local url="$1" tmp="$2" rc=0
     curl -fsSL --http1.1 --connect-timeout 20 \
-        --speed-limit 1024 --speed-time 60 \
+        --speed-limit 1024 --speed-time 60 --max-time "${SRC_MAXTIME}" \
         -C - -o "${tmp}" "${url}" || rc=$?
     # 33 是服务端不认 Range：此时已落盘的部分无法接续，留着重试只会拼出
     # 一份内容错位的文件，直接丢掉，下一轮从零开始。
