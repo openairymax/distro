@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
 # ===========================================================================
-# AirymaxOS 0.0.4（x86_64）工作站安装 kickstart — UKUI 桌面
+# AirymaxOS 0.0.5（x86_64 / aarch64）工作站安装 kickstart — UKUI 桌面
 #
 # 桌面决策（2026-09-15）：OS 侧系统桌面 = UKUI（openKylin/openEuler 线）；
 #           0.0.4 取基底 24.03 LTS-SP3 EPOL/main 的 3.1 组件代
