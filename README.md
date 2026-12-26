@@ -251,9 +251,9 @@ kernel repository. The dependency direction is one-way:
 
 ## Branch strategy
 
-This leaf repository develops on **`dev/hubs-01`**, consistent with all
-other agent-linux leaf repositories. The aggregating management repo
-`agent-linux` stays on `main`.
+This leaf repository develops on **`main`**, consistent with all other
+agent-linux leaf repositories except `kernel` (`ALK-6.6-dev`). The
+aggregating management repo `agent-linux` stays on `main`.
 
 ## Upstream / downstream
 

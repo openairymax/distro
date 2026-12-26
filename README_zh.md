@@ -223,8 +223,8 @@ minimal 通过可重复的 `--require` 收窄必需包集合（仅内核三包�
 
 ## 分支策略
 
-本叶子仓与其他 agent-linux 叶子仓一致，在 **`dev/hubs-01`** 分支上
-开发。聚合管理仓 `agent-linux` 保持在 `main` 分支。
+本叶子仓与其他 agent-linux 叶子仓（kernel 除外，其在 `ALK-6.6-dev`）一致，
+在 **`main`** 分支上开发。聚合管理仓 `agent-linux` 保持在 `main` 分支。
 
 ## 上下游依赖
 
