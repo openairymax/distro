@@ -28,6 +28,7 @@ import ks_spec  # noqa: E402
 SCRIPT = TOOLS / "ks_spec.py"
 DISTRO = TOOLS.parent
 KS = DISTRO / "kickstart" / "airymaxos-workstation.ks"
+KSM = DISTRO / "kickstart" / "airymaxos-minimal.ks"
 COMPS = DISTRO / "comps" / "airymaxos-comps.xml"
 PYTHON = sys.executable
 ENV = "airymax-workstation"
@@ -123,6 +124,14 @@ class KsSpecTest(unittest.TestCase):
 
     def test_onerror_reaches_screen_and_serial(self):
         block = self.text.split("%onerror", 1)[1].split("%end", 1)[0]
+        for needle in ("AIRYMAX-INST-ERROR", "/dev/ttyS0",
+                       "/dev/ttyAMA0", "/dev/console",
+                       "/tmp/packaging.log", "/tmp/airymax-disk.log"):
+            self.assertIn(needle, block)
+
+    def test_minimal_onerror_reaches_screen_and_serial(self):
+        text = KSM.read_text(encoding="utf-8")
+        block = text.split("%onerror", 1)[1].split("%end", 1)[0]
         for needle in ("AIRYMAX-INST-ERROR", "/dev/ttyS0",
                        "/dev/ttyAMA0", "/dev/console",
                        "/tmp/packaging.log", "/tmp/airymax-disk.log"):
