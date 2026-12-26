@@ -23,6 +23,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
 
+import ks_embed  # noqa: E402
 import ks_spec  # noqa: E402
 
 SCRIPT = TOOLS / "ks_spec.py"
@@ -74,6 +75,11 @@ def stage_primary(root, names, gz=True, provs=None):
         encoding="utf-8")
 
 
+def expand_ks(path):
+    """按构建期展开共享脚本后的配方正文。"""
+    return ks_embed.expand(path.read_text(encoding="utf-8"), path.parent)
+
+
 def need_pkgs():
     """安装事务请求的包名（所选组的 mandatory/default + 显式包名）。"""
     return ks_spec.need_pkgs(ks_spec.pkgs(KS.read_text(encoding="utf-8")),
@@ -123,19 +129,23 @@ class KsSpecTest(unittest.TestCase):
         self.assertEqual(ks_spec.pkgs(text), ks_spec.pkgs(self.text))
 
     def test_onerror_reaches_screen_and_serial(self):
-        block = self.text.split("%onerror", 1)[1].split("%end", 1)[0]
-        for needle in ("AIRYMAX-INST-ERROR", "/dev/ttyS0",
+        block = expand_ks(KS).split("%onerror", 1)[1].split("%end", 1)[0]
+        for needle in ("airy_error_dump", "AIRYMAX-INST-ERROR", "/dev/ttyS0",
                        "/dev/ttyAMA0", "/dev/console",
                        "/tmp/packaging.log", "/tmp/airymax-disk.log"):
             self.assertIn(needle, block)
 
     def test_minimal_onerror_reaches_screen_and_serial(self):
-        text = KSM.read_text(encoding="utf-8")
-        block = text.split("%onerror", 1)[1].split("%end", 1)[0]
-        for needle in ("AIRYMAX-INST-ERROR", "/dev/ttyS0",
+        block = expand_ks(KSM).split("%onerror", 1)[1].split("%end", 1)[0]
+        for needle in ("airy_error_dump", "AIRYMAX-INST-ERROR", "/dev/ttyS0",
                        "/dev/ttyAMA0", "/dev/console",
                        "/tmp/packaging.log", "/tmp/airymax-disk.log"):
             self.assertIn(needle, block)
+
+    def test_onerror_single_source(self):
+        for path in (KS, KSM):
+            raw = path.read_text(encoding="utf-8")
+            self.assertIn("# %airy-embed: onerror-dump.sh", raw)
 
     def test_install_keeps_scripts(self):
         text = ks_spec.project(self.text)

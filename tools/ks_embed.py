@@ -40,7 +40,7 @@ MARK = "# %airy-embed: "
 SCRIPTS = frozenset({"pre", "post", "onerror", "traceback"})
 SCRIPT_TAGS = frozenset({"%pre", "%post", "%onerror", "%traceback"})
 SHARED = frozenset({"install-lib.sh", "disk-select.sh", "rtc-sync.sh",
-                    "fw-flat.sh"})
+                    "fw-flat.sh", "onerror-dump.sh"})
 # 数据文件：不执行的静态清单，嵌入时折成 here-doc 落盘，正文不展开。
 # fw-exempt.txt 是固件豁免台账，装机期 %pre 的补链与目标机 %posttrans 必须
 # 读同一份内容；它的值是一个变量名，由本工具在展开处定义，配方只消费变量

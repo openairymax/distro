@@ -65,31 +65,8 @@ airy_pre /tmp/airymax-disk.ks /tmp/airymax-disk.json
 
 %onerror --log=/tmp/airymax-onerror.log
 set -eu
-air_sinks=""
-for air_dev in /dev/ttyS0 /dev/ttyAMA0; do
-    if [ -w "${air_dev}" ]; then
-        air_sinks="${air_sinks} ${air_dev}"
-    fi
-done
-if [ -w /dev/console ]; then
-    air_sinks="${air_sinks} /dev/console"
-elif [ -w /dev/tty0 ]; then
-    air_sinks="${air_sinks} /dev/tty0"
-fi
-[ -n "${air_sinks}" ] || air_sinks=/dev/console
-air_dump() {
-    for f in /tmp/storage.log /tmp/packaging.log /tmp/anaconda.log \
-        /tmp/program.log /tmp/airymax-disk.log; do
-        [ -r "${f}" ] || continue
-        printf 'AIRYMAX-INST-ERROR file=%s\n' "${f##*/}"
-        tail -n 80 "${f}" 2>/dev/null | while IFS= read -r line; do
-            printf 'AIRYMAX-INST-ERROR %s %s\n' "${f##*/}" "${line}"
-        done
-    done
-}
-for air_ink in ${air_sinks}; do
-    air_dump >"${air_ink}" 2>&1 || :
-done
+# %airy-embed: onerror-dump.sh
+airy_error_dump
 %end
 
 # ---- 网络 ----

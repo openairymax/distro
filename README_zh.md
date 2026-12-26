@@ -71,6 +71,7 @@ distro/
 │   ├── airymaxos-workstation.ks              # 装机配方（UKUI 为默认桌面组）
 │   ├── disk-select.sh                        # 安装期选盘与布局（被两份配方嵌入）
 │   ├── install-lib.sh                        # 安装期打印、阶段与失败标记
+│   ├── onerror-dump.sh                       # 安装失败取证：串口与本地控制台双落点（双剖面嵌入）
 │   └── rtc-sync.sh                           # 装机期 RTC 限时写入与打点
 ├── lockfile/                                 # 冻结点策略与输入；见 lockfile/README.md
 ├── login/

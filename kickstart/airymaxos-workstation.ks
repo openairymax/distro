@@ -166,34 +166,10 @@ airy_out "AIRYMAX-INSTALL-HANDOFF next=storage+packages serial=quiet-expected"
 # 不得改变失败形态。
 %onerror --log=/tmp/airymax-onerror.log
 set -eu
-# 无头验收只读串口，本地安装的用户只看屏：两个落点都要写到。串口设备名随
-# 架构（x86_64 为 ttyS0，aarch64 为 ttyAMA0），逐个探测可写者；本地屏走
-# /dev/console（本产品命令行最后一个 console= 是 tty0），不可写才退到 tty0。
-air_sinks=""
-for air_dev in /dev/ttyS0 /dev/ttyAMA0; do
-    if [ -w "${air_dev}" ]; then
-        air_sinks="${air_sinks} ${air_dev}"
-    fi
-done
-if [ -w /dev/console ]; then
-    air_sinks="${air_sinks} /dev/console"
-elif [ -w /dev/tty0 ]; then
-    air_sinks="${air_sinks} /dev/tty0"
-fi
-[ -n "${air_sinks}" ] || air_sinks=/dev/console
-air_dump() {
-    for f in /tmp/storage.log /tmp/packaging.log /tmp/anaconda.log \
-        /tmp/program.log /tmp/airymax-disk.log; do
-        [ -r "${f}" ] || continue
-        printf 'AIRYMAX-INST-ERROR file=%s\n' "${f##*/}"
-        tail -n 80 "${f}" 2>/dev/null | while IFS= read -r line; do
-            printf 'AIRYMAX-INST-ERROR %s %s\n' "${f##*/}" "${line}"
-        done
-    done
-}
-for air_ink in ${air_sinks}; do
-    air_dump >"${air_ink}" 2>&1 || :
-done
+# 无头验收只读串口，本地安装的用户只看屏：两个落点、五份日志尾部的实现
+# 由 onerror-dump.sh 唯一维护，两份剖面同批展开。
+# %airy-embed: onerror-dump.sh
+airy_error_dump
 %end
 
 # ---- 网络 ----

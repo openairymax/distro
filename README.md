@@ -81,6 +81,7 @@ distro/
 │   ├── airymaxos-workstation.ks              # Installer kickstart (UKUI default group)
 │   ├── disk-select.sh                        # Install-target selection (embedded, both)
 │   ├── install-lib.sh                        # Install-time printing and failure markers
+│   ├── onerror-dump.sh                       # Failure dump to serial and local console (embedded, both)
 │   └── rtc-sync.sh                           # Bounded RTC write at install time
 ├── lockfile/                                 # Freeze policy and inputs; see lockfile/README.md
 ├── login/
