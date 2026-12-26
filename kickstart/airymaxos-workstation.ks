@@ -181,7 +181,8 @@ elif [ -w /dev/tty0 ]; then
 fi
 [ -n "${air_sinks}" ] || air_sinks=/dev/console
 air_dump() {
-    for f in /tmp/storage.log /tmp/anaconda.log /tmp/program.log; do
+    for f in /tmp/storage.log /tmp/packaging.log /tmp/anaconda.log \
+        /tmp/program.log /tmp/airymax-disk.log; do
         [ -r "${f}" ] || continue
         printf 'AIRYMAX-INST-ERROR file=%s\n' "${f##*/}"
         tail -n 80 "${f}" 2>/dev/null | while IFS= read -r line; do
