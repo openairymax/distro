@@ -110,6 +110,24 @@ class GenAcceptKsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen_accept_ks.compose(base, self.part)
 
+    def test_acceptance_sysctl_no_product_keys(self):
+        """验收 drop-in 不得重复产品 sysctl 键（OS-OPS-125）。"""
+        block = self.part.split(
+            "60-acceptance-stall.conf <<'EOF'\n", 1)[1].split("\nEOF", 1)[0]
+
+        def keys(text):
+            return {
+                line.split("=", 1)[0].strip()
+                for line in text.splitlines()
+                if "=" in line and not line.lstrip().startswith("#")
+            }
+
+        product = set()
+        for conf in (DISTRO / "sysctl").glob("*.conf"):
+            product |= keys(conf.read_text(encoding="utf-8"))
+        self.assertTrue(keys(block))
+        self.assertFalse(product & keys(block))
+
     def test_cli_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "acceptance.ks"
