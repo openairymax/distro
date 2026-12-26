@@ -161,8 +161,9 @@ airy_out "AIRYMAX-INSTALL-HANDOFF next=storage+packages serial=quiet-expected"
 # 安装器一退出就随内存消失，验收只能拿到「失败」两个字。
 #
 # %onerror 是 anaconda 唯一承诺在安装失败时仍执行的脚本段，且与 %pre 同处
-# 安装器环境（不 chroot）。三份日志各取尾部打到串口，验收的 install.log
-# 才有下一步可查的事实。段内每步都容错：取证脚本自己不得改变失败形态。
+# 安装器环境（不 chroot）。五份日志各取尾部同时打到串口与本地控制台，
+# 验收的 install.log 才有下一步可查的事实。段内每步都容错：取证脚本自己
+# 不得改变失败形态。
 %onerror --log=/tmp/airymax-onerror.log
 set -eu
 # 无头验收只读串口，本地安装的用户只看屏：两个落点都要写到。串口设备名随
