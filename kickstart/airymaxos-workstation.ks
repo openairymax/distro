@@ -506,6 +506,19 @@ rpm -qa --qf '%{NAME}\n' | LC_ALL=C sort -u >/etc/airymaxos-packages ||
     airy_fail INSTALL pkg-manifest
 grep -qxF airymaxos-system /etc/airymaxos-packages ||
     airy_fail INSTALL pkg-manifest
+#    装机收口前按首启同一份判定器校验系统配置：配置不合格的镜像不该等到
+#    重启后才在 degraded 里暴露；逐条明细写进 install.log，失败即中止安装。
+cc_log=/var/log/airymaxos/config-check.log
+cc_rc=0
+/usr/bin/airymaxos-config-check --all --root / --dry-run \
+    >"${cc_log}" 2>&1 || cc_rc=$?
+if [ "${cc_rc}" -ne 0 ]; then
+    while IFS= read -r cc_msg; do
+        [ -n "${cc_msg}" ] && airy_out "AIRYMAX-CONFIG-DIAG ${cc_msg}"
+    done <"${cc_log}"
+fi
+[ "${cc_rc}" -le 1 ] || airy_fail INSTALL config-check
+airy_out "AIRYMAX-CONFIG-OK rc=${cc_rc}"
 
 # 3) 账户自检：没有可登录账户的安装介质不具备「OS 能运行」的前提
 #    root 交付为固定口令（sha512 哈希），amuser 交付为空口令（empty）。
