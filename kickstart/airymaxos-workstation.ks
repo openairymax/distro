@@ -165,24 +165,33 @@ airy_out "AIRYMAX-INSTALL-HANDOFF next=storage+packages serial=quiet-expected"
 # 才有下一步可查的事实。段内每步都容错：取证脚本自己不得改变失败形态。
 %onerror --log=/tmp/airymax-onerror.log
 set -eu
-# 落点必须是串口：/dev/console 只归内核命令行里最后一个 console=，本产品的
-# 命令行是串口在前、tty0 在后，写进 /dev/console 的取证停在本地屏上，无头
-# 验收的 install.log 一个字都读不到。串口设备名随架构（x86_64 为 ttyS0，
-# aarch64 为 ttyAMA0），逐个探测可写者，两者都不在才退回 /dev/console。
-air_ink=/dev/console
+# 无头验收只读串口，本地安装的用户只看屏：两个落点都要写到。串口设备名随
+# 架构（x86_64 为 ttyS0，aarch64 为 ttyAMA0），逐个探测可写者；本地屏走
+# /dev/console（本产品命令行最后一个 console= 是 tty0），不可写才退到 tty0。
+air_sinks=""
 for air_dev in /dev/ttyS0 /dev/ttyAMA0; do
     if [ -w "${air_dev}" ]; then
-        air_ink=${air_dev}
-        break
+        air_sinks="${air_sinks} ${air_dev}"
     fi
 done
-for f in /tmp/storage.log /tmp/anaconda.log /tmp/program.log; do
-    [ -r "${f}" ] || continue
-    printf 'AIRYMAX-INST-ERROR file=%s\n' "${f##*/}"
-    tail -n 80 "${f}" 2>/dev/null | while IFS= read -r line; do
-        printf 'AIRYMAX-INST-ERROR %s %s\n' "${f##*/}" "${line}"
+if [ -w /dev/console ]; then
+    air_sinks="${air_sinks} /dev/console"
+elif [ -w /dev/tty0 ]; then
+    air_sinks="${air_sinks} /dev/tty0"
+fi
+[ -n "${air_sinks}" ] || air_sinks=/dev/console
+air_dump() {
+    for f in /tmp/storage.log /tmp/anaconda.log /tmp/program.log; do
+        [ -r "${f}" ] || continue
+        printf 'AIRYMAX-INST-ERROR file=%s\n' "${f##*/}"
+        tail -n 80 "${f}" 2>/dev/null | while IFS= read -r line; do
+            printf 'AIRYMAX-INST-ERROR %s %s\n' "${f##*/}" "${line}"
+        done
     done
-done >"${air_ink}" 2>&1 || :
+}
+for air_ink in ${air_sinks}; do
+    air_dump >"${air_ink}" 2>&1 || :
+done
 %end
 
 # ---- 网络 ----

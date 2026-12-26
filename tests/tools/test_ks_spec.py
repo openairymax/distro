@@ -121,6 +121,12 @@ class KsSpecTest(unittest.TestCase):
         text = ks_spec.project(self.text)
         self.assertEqual(ks_spec.pkgs(text), ks_spec.pkgs(self.text))
 
+    def test_onerror_reaches_screen_and_serial(self):
+        block = self.text.split("%onerror", 1)[1].split("%end", 1)[0]
+        for needle in ("AIRYMAX-INST-ERROR", "/dev/ttyS0",
+                       "/dev/ttyAMA0", "/dev/console"):
+            self.assertIn(needle, block)
+
     def test_install_keeps_scripts(self):
         text = ks_spec.project(self.text)
         self.assertIn("%post --log", text)
