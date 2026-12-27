@@ -165,6 +165,7 @@ Source61:       ter-132n.psf.gz
 Source62:       LICENSE-terminus
 Source63:       66-airymaxos-monospace.conf
 Source64:       65-airymaxos-sans.conf
+Source65:       im_start.sh
 
 Provides:       system-release
 Provides:       system-release(releasever)
@@ -311,6 +312,8 @@ install -m 0755 %{SOURCE54} \
     %{buildroot}/usr/lib/airymaxos/desktop/net_ready.sh
 install -m 0755 %{SOURCE51} \
     %{buildroot}/usr/lib/airymaxos/desktop/airy_status.py
+install -m 0755 %{SOURCE65} \
+    %{buildroot}/usr/lib/airymaxos/desktop/im_start.sh
 # 会话目录写在配置里而不是散落在四个调用方：路径一旦漂移，症状是「选了 TUI
 # 但桌面照样起来」，从任何单元的状态里都看不出来。判据与状态写入本身归系统
 # 包，与两个单元同包；这里只放 /etc 下的路径定义，目录也由本包持有。
@@ -965,8 +968,10 @@ test "$(cat "${airy_tmp}/efi/EFI/vendor/fonts/unicode.pf2")" = pf2
     --cfg "${airy_tmp}/efi/EFI/vendor/grub.cfg" \
     --font "${airy_tmp}/absent.pf2" --mkconfig "${airy_tmp}/mk" >/dev/null
 rm -rf "${airy_tmp}"
-grep -qxF 'Exec=/usr/bin/ibus-daemon -drx' \
+grep -qxF 'Exec=/usr/lib/airymaxos/desktop/im_start.sh' \
     %{buildroot}%{_sysconfdir}/xdg/autostart/airymax-input-method.desktop
+bash -n %{buildroot}/usr/lib/airymaxos/desktop/im_start.sh
+test -x %{buildroot}/usr/lib/airymaxos/desktop/im_start.sh
 # 提醒条目必须直接调用子命令：外面再包一层脚本会吞掉 notify-send 的失败，
 # 让「没有桌面会话」既无通知也无日志。去重由 check 写的状态承担，故这里
 # 断言的是入口本身，而不是条目里的参数。
@@ -1141,6 +1146,7 @@ fi
 /usr/local/share/dbus-1/system-services/com.ukui.search.qt.systemdbus.service
 /usr/lib/airymaxos/desktop/desktop_ready.sh
 /usr/lib/airymaxos/desktop/net_ready.sh
+/usr/lib/airymaxos/desktop/im_start.sh
 /usr/lib/airymaxos/desktop/audio_init.sh
 /usr/lib/airymaxos/desktop/boot_state.sh
 /usr/lib/airymaxos/desktop/display_mode.sh
@@ -1181,6 +1187,12 @@ fi
 %{_datadir}/licenses/airymaxos-release/LICENSE-terminus
 
 %changelog
+* Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-23
+- 输入法会话自启改由 im_start.sh 拉起守护进程并兜底全局引擎：验收轮
+  52044159474 的 aarch64 USB 腿实测 TCG 慢启下 ibus-daemon 已在跑而全局
+  引擎为空，T2 判负并连带冷启腿失败；为空时按 preload-engines 首项显式
+  设置，仍失败以 -r 重启一次，结论行写 journal（journalctl -t airymax-im）
+- 发行号随发行包载荷前进到 23
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1
 - 版本基线抬到 0.0.5。发行包、系统包、内核包与固件包同批抬到 0.0.5-1，
   避免四个子包的 NEVRA 基线各说各话；发行号在新基线上从 1 重新计

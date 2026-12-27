@@ -90,6 +90,7 @@ ASSETS = (
      "%{_sysconfdir}/grub.d/01_airymax_display"),
     ("desktop/autostart/airymax-input-method.desktop",
      "%{_sysconfdir}/xdg/autostart/airymax-input-method.desktop"),
+    ("desktop/im_start.sh", "/usr/lib/airymaxos/desktop/im_start.sh"),
     ("desktop/autostart/airymax-display.desktop",
      "%{_sysconfdir}/xdg/autostart/airymax-display.desktop"),
     ("desktop/airymaxos-deb.xml",
@@ -416,9 +417,58 @@ class DesktopAssetTest(unittest.TestCase):
             self.asset("desktop/autostart/airymax-input-method.desktop"))
         self.assertEqual(entry["Desktop Entry"]["Type"], "Application")
         self.assertEqual(entry["Desktop Entry"]["Exec"],
-                         "/usr/bin/ibus-daemon -drx")
+                         "/usr/lib/airymaxos/desktop/im_start.sh")
         self.assertEqual(entry["Desktop Entry"]["NoDisplay"], "true")
         self.assertNotIn("OnlyShowIn", entry["Desktop Entry"])
+
+    def im_bin(self, state):
+        """造一组 im_start.sh 依赖的最小命令桩，返回临时 bin 目录。"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        bin_dir = os.path.join(d, "bin")
+        os.makedirs(bin_dir)
+        ibus = """#!/bin/sh
+if [ "$1" = engine ] && [ -n "${2:-}" ]; then
+    printf '%%s\\n' "$2" > "%s"
+fi
+cat "%s" 2>/dev/null
+""" % (state, state)
+        for name, body in (
+            ("ibus-daemon", "#!/bin/sh\nexit 0\n"),
+            ("ibus", ibus),
+            ("gsettings",
+             "#!/bin/sh\nprintf \"['libpinyin', 'xkb:us::eng']\\n\"\n"),
+        ):
+            path = os.path.join(bin_dir, name)
+            Path(path).write_text(body, encoding="utf-8")
+            os.chmod(path, 0o755)
+        return bin_dir
+
+    def run_im_start(self, bin_dir, wait, retry):
+        env = dict(os.environ,
+                   PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""),
+                   AIRYMAX_IM_WAIT=wait, AIRYMAX_IM_RETRY=retry)
+        return subprocess.run(
+            [str(self.asset("desktop/im_start.sh"))],
+            env=env, capture_output=True, text=True, check=False,
+            timeout=60)
+
+    def test_im_start_ready(self):
+        state = os.path.join(tempfile.mkdtemp(), "engine")
+        self.addCleanup(shutil.rmtree, os.path.dirname(state), True)
+        Path(state).write_text("libpinyin\n", encoding="utf-8")
+        proc = self.run_im_start(self.im_bin(state), "0", "0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("status=ready engine=libpinyin", proc.stdout)
+
+    def test_im_start_fallback(self):
+        state = os.path.join(tempfile.mkdtemp(), "engine")
+        self.addCleanup(shutil.rmtree, os.path.dirname(state), True)
+        proc = self.run_im_start(self.im_bin(state), "0", "0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("status=fallback engine=libpinyin", proc.stdout)
+        self.assertEqual(Path(state).read_text(encoding="utf-8").strip(),
+                         "libpinyin")
 
     def test_local_package_entry(self):
         # 双击走的是 MIME 默认项，不是文件关联对话框：三种包类型都必须落到
