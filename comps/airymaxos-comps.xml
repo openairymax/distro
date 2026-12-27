@@ -179,6 +179,13 @@
            三架构同包）；airymaxos-release 的 org.mate.interface override
            把终端等宽字体指向它，两者必须同批存在，否则回落到 DejaVu -->
       <packagereq type="mandatory">google-noto-sans-mono-cjk-sc-fonts</packagereq>
+      <!-- 正文 CJK：airymaxos-release 的 gschema override 与
+           65-airymaxos-sans.conf 把 GTK/UKUI 正文族钉为 Noto Sans CJK SC 11，
+           该族由 google-noto-sans-cjk-ttc-fonts 提供（noarch，三架构同包）。
+           此前包组只声明了 Mono 子包，ISO 内没有 Noto Sans CJK SC 常规族，
+           fontconfig 静默回退到回退族，GTK 与 UKUI 仍分属两套度量，
+           T25 只查 fc-list 首行也发现不了。文泉驿保留作回退 -->
+      <packagereq type="mandatory">google-noto-sans-cjk-ttc-fonts</packagereq>
       <!-- 图标兜底：ukui-themes 只覆盖自己命名的图标，第三方 .desktop 与
            主题未命名的标准图标全部落在 hicolor；adwaita 作第二兜底，面板
            与开始菜单的通用项（搜索、电源、网络）取它的版本。缺两者时图标

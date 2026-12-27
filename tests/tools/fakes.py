@@ -951,10 +951,20 @@ GSETTINGS = """\
     printf "No such schema '%s'\\n" "${2:-org.mate.background}" >&2
     exit 1
 }
-# 冒烟读两类键：T5 的壁纸路径与 T25 的图标主题名。按 key 分派而不是
-# 「永远返回同一个值」，否则新增探测时伪实现会替判定作答。
+# 冒烟读壁纸路径、T25 的图标主题名与四个字体键。按 key 分派而不是
+# 「永远返回同一个值」，否则新增探测时伪实现会替判定作答。字体默认值
+# 彼此对齐，负例通过环境变量单独拉开（如旧镜像的 gtk Sans 10）。
 case "${3:-}" in
 icon-theme-name) printf "'%s'\\n" "${FAKE_ICON_THEME:-ukui}" ;;
+font-name) printf "'%s'\\n" "${FAKE_GTK_FONT:-WenQuanYi Micro Hei 11}" ;;
+document-font-name)
+    printf "'%s'\\n" "${FAKE_DOC_FONT:-${FAKE_GTK_FONT:-WenQuanYi Micro Hei 11}}"
+    ;;
+monospace-font-name)
+    printf "'%s'\\n" "${FAKE_MONO_FONT:-WenQuanYi Micro Hei Mono 12}"
+    ;;
+system-font) printf "'%s'\\n" "${FAKE_UKUI_FONT:-WenQuanYi Micro Hei}" ;;
+system-font-size) printf "'%s'\\n" "${FAKE_UKUI_SIZE:-11}" ;;
 *)
     printf "'%s'\\n" \\
         "${FAKE_PAPER:-/usr/share/backgrounds/airymaxos/qilian_photo_from_zhenyi.jpg}"
@@ -969,6 +979,25 @@ FC_LIST = """\
 #!/bin/sh
 [ "${FAKE_FC_LANG_ZH_CN:-1}" = 1 ] || exit 0
 printf '%s\\n' "${FAKE_FC_FAMILY:-WenQuanYi Micro Hei}"
+"""
+
+# 冒烟 T25 追四个 GSettings 字体族的解析结果：真机由 fontconfig 把族名
+# 解析到具体字库；沙箱按请求族回答同名结果，generic Sans 模拟回退到
+# DejaVu Sans（旧镜像 GTK 默认值 Sans 10 的形态）。
+FC_MATCH = """\
+#!/bin/sh
+fmt='%{family[0]}'
+[ "${1:-}" = "-f" ] && { fmt="${2:-}"; shift 2; }
+case "${1:-}" in
+sans-serif*) fam="${FAKE_FC_SANS:-${FAKE_FC_FAMILY:-WenQuanYi Micro Hei}}" ;;
+Sans) fam="${FAKE_FC_WESTERN:-DejaVu Sans}" ;;
+*Mono*) fam="${FAKE_FC_MONO:-WenQuanYi Micro Hei Mono}" ;;
+*) fam="${FAKE_FC_FAMILY:-WenQuanYi Micro Hei}" ;;
+esac
+case "${fmt}" in
+*lang*) printf 'en|zh-cn\\n' ;;
+*) printf '%s\\n' "${fam}" ;;
+esac
 """
 
 SHA256SUM = """\
@@ -1425,7 +1454,8 @@ def smoke_tools(bin_dir, omit=()):
              ("xdpyinfo", XDPYINFO), ("ibus", IBUS),
              ("pactl", PACTL), ("systemctl", SYSTEMCTL),
              ("gsettings", GSETTINGS), ("sha256sum", SHA256SUM),
-             ("fc-list", FC_LIST), ("uname", UNAME), ("xrandr", XRANDR),
+             ("fc-list", FC_LIST), ("fc-match", FC_MATCH),
+             ("uname", UNAME), ("xrandr", XRANDR),
              ("findmnt", FINDMNT), ("lsblk", LSBLK), ("dmesg", DMESG),
              ("hostname", HOSTNAME), ("hostnamectl", HOSTNAMECTL),
              ("journalctl", JOURNALCTL), ("rpm", RPM),

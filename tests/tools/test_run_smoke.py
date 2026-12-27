@@ -2025,6 +2025,41 @@ class RunSmokeTest(unittest.TestCase):
         res = self.run_smoke()
         self.assertIn("zh font: WenQuanYi Micro Hei", res.stdout)
         self.assertIn("icon theme: ukui", res.stdout)
+        self.assertIn("body font: WenQuanYi Micro Hei 11", res.stdout)
+        self.assertIn("mono font: WenQuanYi Micro Hei Mono 12", res.stdout)
+
+    def test_desktop_gtk_font_fallback(self):
+        # 旧 0.0.5 镜像的 GTK 默认值 Sans 10 会被 fontconfig 解到 DejaVu，
+        # 汉字逐字回退、与 UKUI 的字号和西文字宽都不一致
+        self.tools()
+        res = self.run_smoke(FAKE_GTK_FONT="Sans 10")
+        self.assert_fail(res, 25)
+        self.assertIn("gtk font: 'Sans' resolves to 'DejaVu Sans'", res.stdout)
+
+    def test_desktop_size_mismatch(self):
+        # GTK 正文与 UKUI 字号必须同号，不能一个 11 一个 10
+        self.tools()
+        res = self.run_smoke(FAKE_UKUI_SIZE="10")
+        self.assert_fail(res, 25)
+        self.assertIn("ukui size 10 != gtk 11", res.stdout)
+
+    def test_desktop_sans_fallback(self):
+        # 浏览器等写通用族名的控件也要落到正文族，而不是 DejaVu
+        self.tools()
+        res = self.run_smoke(FAKE_FC_SANS="DejaVu Sans")
+        self.assert_fail(res, 25)
+        self.assertIn(
+            "sans-serif resolves to 'DejaVu Sans', want 'WenQuanYi Micro Hei'",
+            res.stdout)
+
+    def test_desktop_mono_font_missing(self):
+        # 等宽族缺失时中文步进与相邻西文对不齐，不能只查任何汉字字体存在
+        self.tools()
+        res = self.run_smoke(FAKE_MONO_FONT="DejaVu Sans Mono 12")
+        self.assert_fail(res, 25)
+        self.assertIn(
+            "monospace font: 'DejaVu Sans Mono' resolves to"
+            " 'WenQuanYi Micro Hei Mono'", res.stdout)
 
     def test_desktop_no_cjk_font(self):
         # 只有西文字体的镜像：会话照常起来、西文正常，中文全是方框，
