@@ -118,13 +118,15 @@ SP3 冻结点已移除 fcitx 4 全族，只保留 `ibus`（OS 段）与 `ibus-li
    imsettings 的 `50-xinput.sh` 会先清空输入法变量并在 UKUI 不受支持时把
    `XIM` 置为 `none`。本脚本是该会话环境的唯一事实来源。
 2. `autostart/airymax-input-method.desktop` 安装到 `/etc/xdg/autostart/`，
-   `Exec` 调 `/usr/lib/airymaxos/desktop/im_start.sh`：先跑
-   `ibus-daemon -drx`，再在窗口内确认全局引擎就绪；引擎为空时按
-   `preload-engines` 首项显式设置，仍失败则用 `-r` 重启一次守护进程，
-   不覆盖用户已选定的引擎。验收轮 52044159474 的 aarch64 USB 腿出现过
-   守护进程已运行数分钟而 `ibus engine` 仍为空的首启，结论行打
-   `AIRYMAX-IM status=...` 到 journal（`journalctl -t airymax-im`）。
-   ibus 包不自带任何 autostart 条目，该文件不可省略。
+   `Exec` 调 `/usr/lib/airymaxos/desktop/im_start.sh`：仅在守护进程缺席
+   时拉起 `ibus-daemon -dx`，再按墙钟等待全局引擎（每 60 秒记一条
+   `status=waiting` 进度）；引擎为空时按 `preload-engines` 首项显式设置，
+   不覆盖用户已选定的引擎，也不替换正在运行的守护进程；只有守护进程
+   确实退出才重拉一次。失败结论行带 `daemon=up/down`，全部结论行以
+   `AIRYMAX-IM status=...` 写入 journal（`journalctl -t airymax-im`）。
+   验收轮 52044159474 的 aarch64
+   USB 腿与 52070992524 的 aarch64 CD-ROM 腿均出现过首启全局引擎落位
+   晚于旧窗口的现象。ibus 包不自带任何 autostart 条目，该文件不可省略。
 3. `QT_IM_MODULE=ibus` 依赖 `qt5-qtbase-gui` 的
    `libibusplatforminputcontextplugin.so`；GTK 侧 im-ibus 模块随 gtk3/gtk4
    内置。两者均在冻结集内，无需额外选包。

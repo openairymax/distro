@@ -436,6 +436,7 @@ cat "%s" 2>/dev/null
         for name, body in (
             ("ibus-daemon", "#!/bin/sh\nexit 0\n"),
             ("ibus", ibus),
+            ("pgrep", "#!/bin/sh\nexit 1\n"),
             ("gsettings",
              "#!/bin/sh\nprintf \"['libpinyin', 'xkb:us::eng']\\n\"\n"),
         ):
@@ -469,6 +470,48 @@ cat "%s" 2>/dev/null
         self.assertIn("status=fallback engine=libpinyin", proc.stdout)
         self.assertEqual(Path(state).read_text(encoding="utf-8").strip(),
                          "libpinyin")
+
+    def test_im_start_keeps_running_daemon(self):
+        # 慢启时守护进程已在总线上，等待窗口耗尽也不能替换它；结论行必须
+        # 区分 daemon=up，否则现场会把「引擎未就绪」误读成守护进程故障。
+        state = os.path.join(tempfile.mkdtemp(), "engine")
+        self.addCleanup(shutil.rmtree, os.path.dirname(state), True)
+        Path(state).write_text("", encoding="utf-8")
+        bin_dir = self.im_bin(state)
+        for name, body in (
+            ("pgrep", "#!/bin/sh\nexit 0\n"),
+            ("gsettings", "#!/bin/sh\nprintf '[]\\n'\n"),
+        ):
+            path = Path(bin_dir, name)
+            path.write_text(body, encoding="utf-8")
+            path.chmod(0o755)
+        proc = self.run_im_start(bin_dir, "0", "0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("status=failed daemon=up", proc.stdout)
+        self.assertNotIn("status=retry", proc.stdout)
+
+    def test_im_start_retries_dead_daemon(self):
+        # 只有守护进程确实退出时才重拉一次；两条结论行都带 daemon=down，
+        # 与「守护进程在跑、引擎未注册」的终态可区分。
+        state = os.path.join(tempfile.mkdtemp(), "engine")
+        self.addCleanup(shutil.rmtree, os.path.dirname(state), True)
+        Path(state).write_text("", encoding="utf-8")
+        bin_dir = self.im_bin(state)
+        calls = os.path.join(os.path.dirname(state), "daemon-calls")
+        for name, body in (
+            ("pgrep", "#!/bin/sh\nexit 1\n"),
+            ("gsettings", "#!/bin/sh\nprintf '[]\\n'\n"),
+            ("ibus-daemon", "#!/bin/sh\necho call >> '%s'\n" % calls),
+        ):
+            path = Path(bin_dir, name)
+            path.write_text(body, encoding="utf-8")
+            path.chmod(0o755)
+        proc = self.run_im_start(bin_dir, "0", "0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("status=retry daemon=down", proc.stdout)
+        self.assertIn("status=failed daemon=down", proc.stdout)
+        self.assertEqual(len(Path(calls).read_text(encoding="utf-8").splitlines()),
+                         2)
 
     def test_local_package_entry(self):
         # 双击走的是 MIME 默认项，不是文件关联对话框：三种包类型都必须落到
