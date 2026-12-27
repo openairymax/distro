@@ -529,10 +529,10 @@ def check_log(lines: list[str], secs: list[tuple[str, str, int]],
         return
     log_head(num, body, issues)
     check_dow(lines, num, issues)
-    check_log_macros(lines, num + 1, issues)
+    chk_log_macros(lines, num + 1, issues)
 
 
-def check_log_macros(lines: list[str], start: int,
+def chk_log_macros(lines: list[str], start: int,
                      issues: list[Issue]) -> None:
     """%changelog 正文里的裸 % 宏须写成 %%；rpm 在记录里照样展开宏。"""
     for off in range(start - 1, len(lines)):
