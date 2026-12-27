@@ -1,0 +1,135 @@
+diff -ruN base/ukui-media-3.1.0/ukui-volume-control-applet-qt/ukmedia_volume_control.cpp ukui-media-3.1.0/ukui-volume-control-applet-qt/ukmedia_volume_control.cpp
+--- a/ukui-volume-control-applet-qt/ukmedia_volume_control.cpp	2026-12-27 22:38:18.487082341 +0800
++++ b/ukui-volume-control-applet-qt/ukmedia_volume_control.cpp	2026-12-27 22:38:14.648830802 +0800
+@@ -73,6 +73,7 @@
+     m_connected(false),
+     m_config_filename(nullptr) {
+     profileNameMap.clear();
++    pa_cvolume_init(&m_defaultSinkVolume);
+     //创建声音初始化记录文件
+     customSoundFile = new CustomSound();
+     customSoundFile->createAudioFile();
+@@ -103,12 +104,16 @@
+  */
+ void UkmediaVolumeControl::setSinkVolume(int index,int value)
+ {
+-    if(m_pDefaultSink == nullptr){
++    int channels = channel;
++    if (channels <= 0) {
+         return;
+     }
++    if (channels > PA_CHANNELS_MAX) {
++        channels = PA_CHANNELS_MAX;
++    }
+ 
+-    pa_cvolume v = m_pDefaultSink->volume;
+-    v.channels = channel;
++    pa_cvolume v = m_defaultSinkVolume;
++    v.channels = channels;
+     for (int i=0;i<v.channels;i++)
+         v.values[i] = value;
+     if (balance != 0) {
+@@ -145,12 +150,17 @@
+  */
+ void UkmediaVolumeControl::setSourceVolume(int index,int value)
+ {
+-    if(m_pDefaultSink == nullptr){
++    int channels = inputChannel;
++    if (channels <= 0) {
+         return;
+     }
++    if (channels > PA_CHANNELS_MAX) {
++        channels = PA_CHANNELS_MAX;
++    }
+ 
+-    pa_cvolume v = m_pDefaultSink->volume;
+-    v.channels = inputChannel;
++    pa_cvolume v;
++    pa_cvolume_init(&v);
++    v.channels = channels;
+     for (int i=0;i<v.channels;i++)
+         v.values[i] = value;
+ 
+@@ -239,11 +249,15 @@
+  */
+ void UkmediaVolumeControl::setSinkInputVolume(int index, int value,int channel)
+ {
+-    if(m_pDefaultSink == nullptr){
++    if (channel <= 0) {
+         return;
+     }
++    if (channel > PA_CHANNELS_MAX) {
++        channel = PA_CHANNELS_MAX;
++    }
+ 
+-    pa_cvolume v = m_pDefaultSink->volume;
++    pa_cvolume v;
++    pa_cvolume_init(&v);
+ 
+     v.channels = channel;
+     for (int i=0;i<v.channels;i++)
+@@ -279,12 +293,17 @@
+  */
+ void UkmediaVolumeControl::setSourceOutputVolume(int index, int value)
+ {
+-    if(m_pDefaultSink == nullptr){
++    int channels = sourceOutputChannel;
++    if (channels <= 0) {
+         return;
+     }
++    if (channels > PA_CHANNELS_MAX) {
++        channels = PA_CHANNELS_MAX;
++    }
+ 
+-    pa_cvolume v = m_pDefaultSink->volume;
+-    v.channels = sourceOutputChannel;
++    pa_cvolume v;
++    pa_cvolume_init(&v);
++    v.channels = channels;
+     for (int i=0;i<v.channels;i++)
+         v.values[i] = value;
+ 
+@@ -598,7 +617,6 @@
+  */
+ bool UkmediaVolumeControl::updateSink(UkmediaVolumeControl *w,const pa_sink_info &info) {
+     bool is_new = false;
+-    m_defaultSinkVolume = info.volume;
+     QMap<QString,QString>temp;
+     int volume;
+     if (info.volume.channels >= 2)
+@@ -610,6 +628,7 @@
+ 
+     //默认的输出音量
+     if (strcmp(defaultSinkName.data(),info.name) == 0) {
++        m_defaultSinkVolume = info.volume;
+         channel = info.volume.channels;
+         channelMap = info.channel_map;
+         sinkIndex = info.index;
+@@ -1273,6 +1292,8 @@
+     else
+         volume = i->volume.values[0];
+     w->channel = i->volume.channels;
++    w->m_defaultSinkVolume = i->volume;
++    w->channelMap = i->channel_map;
+     w->defaultOutputCard = i->card;
+     w->sinkIndex = i->index;
+     w->balance = pa_cvolume_get_balance(&i->volume,&i->channel_map);
+@@ -1387,7 +1408,6 @@
+         decOutstanding(w);
+         return;
+     }
+-    w->m_pDefaultSink = i;
+     qDebug() << "SinkCb"  << "Volume:" << i->volume.values[0] << "isMute:" << i->mute << i->name;
+     w->sinkMap.insert(i->index,i->name);
+     w->updateSink(w,*i);
+diff -ruN base/ukui-media-3.1.0/ukui-volume-control-applet-qt/ukmedia_volume_control.h ukui-media-3.1.0/ukui-volume-control-applet-qt/ukmedia_volume_control.h
+--- a/ukui-volume-control-applet-qt/ukmedia_volume_control.h	2026-12-27 22:38:18.487263881 +0800
++++ b/ukui-volume-control-applet-qt/ukmedia_volume_control.h	2026-12-27 22:38:07.256738061 +0800
+@@ -167,7 +167,6 @@
+     bool firstRun = true;
+     pa_cvolume m_defaultSinkVolume;
+ 
+-    const pa_sink_info *m_pDefaultSink = nullptr;
+     pa_context* m_pPaContext;
+     std::map<uint32_t, char*> clientNames;
+     SinkInputType showSinkInputType;
