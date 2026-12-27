@@ -34,7 +34,7 @@
 %{!?airy_release:%global airy_release 1}
 # 内核 ABI。抬基线时只改这里与内核配方的 %%(kernel_version) 两处，同源断言
 # 保证两者不会各自漂移（tests/tools/test_fw_contract.py 的 abi 用例）。
-%global kernel_abi 6.6.161
+%global kernel_abi 6.6.166
 
 Name:           airymaxos-firmware
 Version:        %{airy_version}
@@ -165,7 +165,7 @@ done <"${exempt}"
 }
 
 %posttrans
-# 扁平入口。本内核（6.6.161-alk）的 iwlwifi 只按裸文件名取固件——
+# 扁平入口。本内核（6.6.166-alk）的 iwlwifi 只按裸文件名取固件——
 # `modinfo -F firmware iwlwifi` 列出的都是 iwlwifi-<家族>-<版本>.ucode 与
 # .pnvm，没有任何目录前缀；而基底 openEuler 24.03 LTS-SP3 的 linux-firmware
 # 已按上游新布局把 Intel Wi-Fi 固件移进 intel/iwlwifi/，顶层不再留同名文件。
@@ -213,6 +213,9 @@ exit 0
 %ghost %{_localstatedir}/log/airymaxos/firmware-flat.log
 
 %changelog
+* Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-22
+- firmware：内核 ABI 随内核稳定基线由 6.6.161 抬到 6.6.166，与内核配方
+  的 %global kernel_version 同源；发行号随发行包前进到 22
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1
 - 版本基线抬到 0.0.5，与发行包同源；发行号在新基线上从 1 重新计，本包
   只随身份号调整

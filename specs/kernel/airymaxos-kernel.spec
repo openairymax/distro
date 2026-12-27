@@ -69,7 +69,7 @@
 
 %global airy_version 0.0.5
 %{!?airy_release:%global airy_release 1}
-%global kernel_version 6.6.161
+%global kernel_version 6.6.166
 # 本地版本里带上构建号。uname -r 是内核在 /boot、/usr/lib/modules 与
 # 引导项里的唯一身份：只写 -alk 时，补丁级升级前后 uname -r 完全相同，
 # 新包会原地覆盖旧包的同名 vmlinuz 与模块树，旧内核实体不复存在，装机后
@@ -722,6 +722,10 @@ depmod -a %{kernel_release}
 %endif
 
 %changelog
+* Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-22
+- kernel：内核稳定基线由 6.6.161 抬到 6.6.166，配方 %global
+  kernel_version 与 kernel/ 树 Makefile 同步；ABI 名随基线前进，固件配方
+  同步更新，发行号随发行包前进到 22
 * Wed Dec 16 2026 SPHARX <dev@spharx.com> - 0.0.5-20
 - kernel：Airy 徽章改从 io_uring SQE 命令区读取，无 SQE 或空槽零标签
   走失败关闭，注入通道与策略求值在同一来源上闭合；发行号随发行包前进
