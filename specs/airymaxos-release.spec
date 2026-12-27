@@ -1187,6 +1187,13 @@ fi
 %{_datadir}/licenses/airymaxos-release/LICENSE-terminus
 
 %changelog
+* Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-24
+- 输入法自启等待窗口改为墙钟 420 秒并每 60 秒记 waiting 进度；仅在守护
+  进程缺席时以 ibus-daemon -dx 拉起，不再替换已运行实例，失败结论行标明
+  daemon=up/down，消除 TCG 慢启下误报 failed 与重复拉起守护进程
+- 系统包为 kdump.service 增加 Nice=19 与 idle IO 类 drop-in，首启 kdump
+  initramfs 重建不再与桌面会话争抢 CPU，kdump 启用状态与取证能力不变
+- 发行号随两个子包载荷前进到 24
 * Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-23
 - 输入法会话自启改由 im_start.sh 拉起守护进程并兜底全局引擎：验收轮
   52044159474 的 aarch64 USB 腿实测 TCG 慢启下 ibus-daemon 已在跑而全局
