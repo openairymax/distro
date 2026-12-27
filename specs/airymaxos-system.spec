@@ -1336,12 +1336,12 @@ fi
 * Wed Dec 23 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.5-21
 - 交付 /etc/sysctl.d 三层配置（系统默认、内核取证、MicroCoreRT），
   修复镜像未持久化 kernel.panic/sysrq/看门狗与 vm.max_map_count、
-  kernel.msgmni 低于契约下限的问题；升级 %post 重放 systemd-sysctl，
+  kernel.msgmni 低于契约下限的问题；升级 %%post 重放 systemd-sysctl，
   装机由 Kickstart sysctl --system 应用。
 - 交付 /usr/bin/airymaxos-config-check 与 configcheck 包，闭合 CA-046：
   校验 sysctl 三层、/etc/agentrt 必填项/权限/协议契约、systemd drop-in
   资源下界与用户级强制参数覆盖；新增 airy_ipc.conf 并统一 charset.conf
-  为 0640 root:airy，首启与升级 %post 失败即告警并阻止 daemon 栈启动。
+  为 0640 root:airy，首启与升级 %%post 失败即告警并阻止 daemon 栈启动。
 * Wed Dec 16 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-20
 - 内核 Airy 徽章改从 io_uring SQE 命令区读取，空槽零标签走失败关闭，
   注入与策略求值面闭合；引导 TUI 直接写帧缓冲并以内置 CJK 位图显示中文，
@@ -1371,14 +1371,14 @@ fi
   只有 CRD 校验、shim、CNI 与 supernode 四个。现在两条取头入口都成立：
   传了导出根就用它，没传就回落到源码树 kernel/include/uapi 并以 -idirafter
   排在系统目录之后，linux/types.h 仍取系统 UAPI；两路都缺契约头即失败，
-  不再静默跳过。安装位置 /usr/bin/agentctl，%check 增可执行断言。
+  不再静默跳过。安装位置 /usr/bin/agentctl，%%check 增可执行断言。
 * Sat Dec 12 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-5
 - 失败处理器改为驱动本包交付的台账。包内全部 OnFailure= 都指向
   airy-incident@，而该模板此前 exec 的是 /usr/sbin/airyctl、又以 airy 身份
   运行：两者都不在本包交付，模板在任何一次 OnFailure 上都只能以 203/EXEC
   失败，把一条失败放大成两条。现在改为本包的 /usr/bin/airy-incident，按该
   命令行的契约给出严重度与类别，检查项与 ExecStart 指向同一个二进制；账户
-  与业务组由本包 %pre 建。台账根 /var/lib/agentrt/incidents 交给
+  与业务组由本包 %%pre 建。台账根 /var/lib/agentrt/incidents 交给
   StateDirectory= 建，首次失败不再依赖该目录已存在。
 - 单元契约测试固定两条回归：改回 airyctl、删掉检查项，都判负。
 * Sun Nov 29 2026 Liren Wang <wangliren@spharx.cn> - 0.0.5-4
@@ -1435,22 +1435,22 @@ fi
   问号。新增一条源级用例，判据不依赖测试机是否装有排序 locale；285H 以
   zh_CN.UTF-8 实机复验 ok/note/FAIL 三行输出逐字正确
 * Mon Nov 16 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-57
-- 首启只在 agentrt 载荷在位时拉起 agentrt.target，%pre 建立单元契约声明的
+- 首启只在 agentrt 载荷在位时拉起 agentrt.target，%%pre 建立单元契约声明的
   全部 13 个组。285H 现场：装机后重启 airy-llm，其 Requires 把首启重跑了
   一遍，首启无条件 start agentrt.target，13 个单元全部以 216/GROUP 失败；
   临时补组后再起仍是 203/EXEC——*_d 随 0.1.x 的 airymaxos-services 交付，
   不在 0.0.4 镜像内。缺载荷时启动整栈只会把「这一层还没装」写成一屏
   failed，掩盖真正的故障，因此首启按 airyctl 判据报 target=absent、照常落
   完成标记，与失败模板的 ConditionPathExists 用同一个路径。units_lint 增加
-  两条门禁：SERVICES[*].groups 并集必须全部出现在 %pre 建组清单中，首启的
+  两条门禁：SERVICES[*].groups 并集必须全部出现在 %%pre 建组清单中，首启的
   start_stack 必须先测 PAYLOAD 再启动 target
 * Mon Nov 16 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-56
 - 模型运行根的属主与权限改由 tmpfiles.d 条目声明（d /var/lib/airy-llm
-  0755 airy airy -），并由 %pre 建立 airy 与 airy-cogn 两个服务账户。
+  0755 airy airy -），并由 %%pre 建立 airy 与 airy-cogn 两个服务账户。
   此前该目录由服务首启时以 root 身份创建、缺省 0750，两账户也不存在，
   桌面会话以普通用户读清单必得 EACCES，airy-status 的模型一行因此恒为
   absent——判定与权限各自正确，合起来却是一条错结论。0755 只放开读，
-  写入仍只归服务账户；%post 重放 tmpfiles，既有系统的属主漂移自愈
+  写入仍只归服务账户；%%post 重放 tmpfiles，既有系统的属主漂移自愈
 * Thu Nov 12 2026 Liren Wang <wangliren@spharx.cn> - 0.0.4-55
 - 阶段结论行带上实测耗时。stage_run 在结论行关键值之前打印 ms=<毫秒>，
   取 EPOCHREALTIME 计算的开始到退出耗时；取不到时间源时不打印，避免把
@@ -1470,8 +1470,8 @@ fi
   把二进制装在 /usr/bin，/usr/libexec 下没有任何一个；D-Bus 按绝对路径
   execve，激活直接报 No such file or directory，285H 上控制中心的触控板、
   鼠标、键盘、电源等模块打开即空，而 ukui-*server 本体完好、手工执行正常。
-  新增 ukui_compat.sh 在 %posttrans 建兼容链接，清单从实际存在的
-  /usr/bin/ukui-*server 推导，不维护第二份文件名表；%check 用临时树断言
+  新增 ukui_compat.sh 在 %%posttrans 建兼容链接，清单从实际存在的
+  /usr/bin/ukui-*server 推导，不维护第二份文件名表；%%check 用临时树断言
   链接目标与幂等性
 * Tue Nov 10 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-52
 - 新增 /usr/bin/airy-pkg 与 airypkg 包：本地 .deb/.rpm 按后缀分派，
@@ -1577,7 +1577,7 @@ fi
 - The unit is ordered before the data partition unit so a mount failure can
   be attributed to the root or to the disk, not to both.
 - Install the unit, the script, the preset entry and the boot-set entry, and
-  pin the exact ExecStart in %check. Also refresh the five ExecStart
+  pin the exact ExecStart in %%check. Also refresh the five ExecStart
   assertions that still expected the pre-runner form and therefore could
   never have matched after the runner migration.
 * Tue Nov 03 2026 Liren Wang <wangliren@spharx.cn> - 0.0.4-42
@@ -1651,7 +1651,7 @@ fi
   airy-disk-mount, which dragged airymax-desktop-ready red with it and fired
   airy-incident@ noise over a machine that had nothing to fix.
 - Split the verdict by the install-time disk record: the record is written by
-  %pre and copied by %post --nochroot, both under set -eu, so its presence
+  %%pre and copied by %%post --nochroot, both under set -eu, so its presence
   proves the system was provisioned with the 0.0.4 layout and the row must be
   there. Present and missing row stays no-entry (exit 3); absent gives the new
   unset verdict (exit 4), which the unit accepts via SuccessExitStatus=4 --
@@ -1727,7 +1727,7 @@ fi
   existed for airy-rt-bandwidth.service since its install, although
   systemctl reported MemorySwapMax=10% all along. The list of units to
   enable is now one file, /usr/lib/airymaxos/boot-set, shipped here and
-  read by both consumers: the kickstart for the image and %posttrans for
+  read by both consumers: the kickstart for the image and %%posttrans for
   a running system, which enables and starts each entry when systemd is
   up. Enablement is idempotent, a masked unit stays masked, --no-block
   keeps the transaction from waiting on a start, and a failure is left

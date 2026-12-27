@@ -282,6 +282,14 @@ class SpecLintTest(unittest.TestCase):
     def test_changelog_weekday_ok(self):
         self.assertEqual(self.codes(), [])
 
+    def test_changelog_macro(self):
+        bad = VALID.replace("- Initial", "- 由 %global 完成")
+        self.assertIn("E021", self.codes(bad))
+
+    def test_changelog_macro_escaped(self):
+        ok = VALID.replace("- Initial", "- 由 %%global 完成")
+        self.assertEqual(self.codes(ok), [])
+
     def test_command_v_builtin(self):
         bad = VALID.replace(
             "%check\n",

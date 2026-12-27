@@ -723,7 +723,7 @@ depmod -a %{kernel_release}
 
 %changelog
 * Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-22
-- kernel：内核稳定基线由 6.6.161 抬到 6.6.166，配方 %global
+- kernel：内核稳定基线由 6.6.161 抬到 6.6.166，配方 %%global
   kernel_version 与 kernel/ 树 Makefile 同步；ABI 名随基线前进，固件配方
   同步更新，发行号随发行包前进到 22
 * Wed Dec 16 2026 SPHARX <dev@spharx.com> - 0.0.5-20
@@ -791,7 +791,7 @@ depmod -a %{kernel_release}
   inst_rule_group_owner 只按 udev 规则里的 GROUP= 从目标根 /etc/group 抄行
   进 initramfs，组在目标根缺失时整条赋值被丢弃，早期 udevd 每次开机留一行
   "Unknown group 'sgx', ignoring."（50-udev-default.rules:63/64）。组由
-  sysusers.d 定义、首启才落到 /etc/group，而 %post 在事务内生成 initramfs，
+  sysusers.d 定义、首启才落到 /etc/group，而 %%post 在事务内生成 initramfs，
   此时目标根尚无这些组；先落一份 sysusers，initramfs 与最终系统共用同一份
   组数据库。285H 的日志把这两行定位在 initramfs 阶段（15:22:39.93 报，
   15:22:40.67 才 switch root），run 41951370779 的验收镜像同样带着这一对

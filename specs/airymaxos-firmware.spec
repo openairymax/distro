@@ -215,7 +215,7 @@ exit 0
 %changelog
 * Sun Dec 27 2026 SPHARX <dev@spharx.com> - 0.0.5-22
 - firmware：内核 ABI 随内核稳定基线由 6.6.161 抬到 6.6.166，与内核配方
-  的 %global kernel_version 同源；发行号随发行包前进到 22
+  的 %%global kernel_version 同源；发行号随发行包前进到 22
 * Thu Nov 19 2026 SPHARX <dev@spharx.com> - 0.0.5-1
 - 版本基线抬到 0.0.5，与发行包同源；发行号在新基线上从 1 重新计，本包
   只随身份号调整

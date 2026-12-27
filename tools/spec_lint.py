@@ -6,12 +6,18 @@
 #
 # 只依赖标准库，供 ci/suites/distro 在无 rpmbuild 的构建机上做前置门禁。规则来源：
 # docs-linux/190-distribution/01-rpm-packaging.md 与
-# docs-linux/50-engineering-standards。规则编号 E001~E020 与测试一一对应。
+# docs-linux/50-engineering-standards。规则编号 E001~E021 与测试一一对应。
 #
 # E015 检查注释中的裸 % 宏：rpm 在剥离注释前展开宏，若宏体带续行反斜杠
 # （如 openEuler 的 %install），续行会吞掉后续 preamble，报 Name 等字段缺失。
 # 注释中的宏必须写成 %%。
 # 例外是 spec-lint 自己的元数据行：它们先被本工具展开，只允许标量宏。
+#
+# E021 检查 %changelog 正文中的裸 % 宏：rpm 在变更记录里照样展开宏，
+# `%global` 这类要带参数的宏直接报 "Macro % has illegal name"，而这条错
+# 直到组装阶段 rpmspec 解析配方才暴露。0.0.5-22 抬基线的记录就漏写成
+# 裸 `%global`，kernel build 因此失败、整轮 ISO 装配作废。记录里的宏与
+# 注释同口径，必须写成 %%。
 #
 # 源码包由构建驱动现场生成的配方（如内核 tarball）可在文件头注释中声明
 #   # spec-lint: generated-source <文件名>
@@ -96,6 +102,9 @@ RPM = re.compile(rf"^#\s*{DIRECTIVE}\s*source-rpm\s+(\S+)\s+(\S+)\s+"
 DIRECTIVE_LINE = re.compile(rf"^\s*#\s*{DIRECTIVE}")
 CMT = re.compile(r"^\s*#")
 CMT_MACRO = re.compile(r"(?<!%)%(?:\{|\w)")
+# 变更记录里常有「覆盖率 95%」这类字面百分号，`\w` 会把紧随其后的汉字当宏名，
+# 故记录侧只认 ASCII 宏名形态（%{…} 或 %[A-Za-z_]）。
+LOG_MACRO = re.compile(r"(?<!%)%(?:\{|[A-Za-z_])")
 COMMENT_HIT = re.compile(rf"^\s*#(?!\s*{DIRECTIVE}).*?"
                          r"(?P<mac>(?<!%)%(?:\{|\w))")
 DEFINE = re.compile(r"^%(?:define|undefine)\b")
@@ -520,6 +529,17 @@ def check_log(lines: list[str], secs: list[tuple[str, str, int]],
         return
     log_head(num, body, issues)
     check_dow(lines, num, issues)
+    check_log_macros(lines, num + 1, issues)
+
+
+def check_log_macros(lines: list[str], start: int,
+                     issues: list[Issue]) -> None:
+    """%changelog 正文里的裸 % 宏须写成 %%；rpm 在记录里照样展开宏。"""
+    for off in range(start - 1, len(lines)):
+        hit = LOG_MACRO.search(lines[off])
+        if hit:
+            issues.append(Issue("E021", off + 1,
+                                f"escape macro in changelog: {hit.group(0)}"))
 
 
 # rpm 只告警不报错的缺陷：星期手工填写，与实际日期不符时打包日志里出现

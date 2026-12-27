@@ -1204,9 +1204,9 @@ fi
 * Mon Nov 16 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-24
 - 身份号随 airymaxos-system-0.0.4-57 上调。该版修掉首启拉起整栈的两层缺陷：
   装机后重启 airy-llm 会经 Requires 重跑首启，首启无条件 start agentrt.target，
-  而 %pre 只建了 airy 与 airy-cogn 两个组、12 个 *_d 又不在 0.0.4 载荷内，
+  而 %%pre 只建了 airy 与 airy-cogn 两个组、12 个 *_d 又不在 0.0.4 载荷内，
   13 个单元全部以 216/GROUP 失败，target 连带失败，systemctl --failed 从此
-  不为零。首启改为按 airyctl 判据报 target=absent 并照常落完成标记，%pre
+  不为零。首启改为按 airyctl 判据报 target=absent 并照常落完成标记，%%pre
   循环建立单元契约声明的全部 13 个组，units_lint 增加建组清单与启动门控
   两条断言，三种退化各有用例
 * Mon Nov 16 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-23
@@ -1261,7 +1261,7 @@ fi
   QGuiApplication, and QApplication::setFont dereferences the same null
   instance from the plugin's QGSettings font callback. Both units now
   carry the drop-in, installed from one source file so the two copies
-  cannot drift, and %check compares them byte for byte.
+  cannot drift, and %%check compares them byte for byte.
 - The drop-in stays per unit rather than moving to user@.service:
   ukui-session writes the variable into the user manager environment
   after that manager has started (show-environment on the 285H lists it),
@@ -1281,7 +1281,7 @@ fi
   idle-activation-enabled=false stops the dialog from being spawned at
   all; verified on the machine by killing the dialog and observing that
   no --session-idle process returned. DPMS blanking by ukui-power-manager
-  is untouched, manual locking still works, and %check now asserts all
+  is untouched, manual locking still works, and %%check now asserts all
   four keys.
 * Mon Nov 09 2026 Decheng Li <lidecheng@spharx.cn> - 0.0.4-14
 - Move the virtual console to a 16x32 font. The image ships
@@ -1293,7 +1293,7 @@ fi
   because X runs on fbdev at its own resolution with Xft sizes.
 - /etc/vconsole.conf belongs to systemd-udev, so this package cannot own
   it without breaking the install transaction, and vconsole.conf.d needs
-  systemd 256 while the base carries 255. %post therefore replaces the
+  systemd 256 while the base carries 255. %%post therefore replaces the
   FONT line only: KEYMAP and every key this package does not own survive,
   and nothing is written when the font file is absent, because a font
   that is not there blanks the console instead of enlarging it.
@@ -1306,7 +1306,7 @@ fi
   but org.ukui.screensaver sleep-activation-enabled was still true and its
   description is precisely "lock the screen when the system goes sleep"; the
   three keys are evaluated independently. Set it false in the same policy
-  source, and extend the %check line assertions to all three so a later edit
+  source, and extend the %%check line assertions to all three so a later edit
   cannot reopen one of them silently. The screensaver picture and DPMS stance
   are unchanged, and manual locking still works through
   ukui-screensaver-command -l.
@@ -1382,7 +1382,7 @@ fi
   icon theme inherited from org.mate.interface still pointed at menta, which
   the closure does not carry, leaving every GTK application on hicolor.
 - Ship an alias theme directory linking to ukui, point the GTK key at ukui,
-  and rebuild the hicolor cache in %post. Qt and GTK both treat icons absent
+  and rebuild the hicolor cache in %%post. Qt and GTK both treat icons absent
   from that cache as missing even when the files are on disk, and the cache
   never invalidates on its own.
 - Provide the three standard names kylin-nm requests but the theme never
@@ -1448,7 +1448,7 @@ fi
   ISO / boot-menu product name. Deriving those ASCII channels from NAME
   made build-iso refuse to assemble the image as soon as NAME stopped
   being ASCII, and would have put mojibake in the grub menu on non-UTF-8
-  consoles. %check now asserts the PRETTY_NAME format invariant, the
+  consoles. %%check now asserts the PRETTY_NAME format invariant, the
   distributor parsed out of system-release and the issue first line,
   rather than a literal brand string
 - Rename the machine name to airymax-pc and drop the sysctl.d kernel
@@ -1457,13 +1457,13 @@ fi
   after sysinit and the static and runtime names disagreed by design.
   The installer now writes a legal RFC 1123 label, so /etc/hostname,
   hostname and hostnamectl --static agree without a second mechanism.
-  %check asserts the drop-in is no longer shipped
+  %%check asserts the drop-in is no longer shipped
 - Rename the delivery account from Airymax to amuser: the mixed-case
   name was accepted by shadow-utils, but case-sensitive filesystems and
   per-base NAME_REGEX policies disagree, so the account and its home
   directory could diverge on a shipped image. The lowercase name needs
   no policy override. The seat, the single sudo rule, the smoke checks
-  and the site suffix move with it, and %check pins the same account
+  and the site suffix move with it, and %%check pins the same account
   name in all of them
 - Restrict the built-in wallpaper set to the three brand defaults named in
   lockfile/ukui-wallpapers.yaml and stop shipping the derived
@@ -1471,7 +1471,7 @@ fi
   the files on disk were three separate lists, so a change to one of them
   silently left the other two pointing at a missing file. The registry
   now lists exactly the three, the schema override selects one of them,
-  and %check counts the directory instead of asserting three separate
+  and %%check counts the directory instead of asserting three separate
   paths, which also catches an upstream wallpaper package leaking in
 - Version bump to 0.0.4
 * Mon Nov 02 2026 SPHARX <dev@spharx.com> - 0.0.3-27
@@ -1483,12 +1483,12 @@ fi
 - Drop NetworkManager-config-server from the core group: its
   no-auto-default and ignore-carrier keys disable automatic wired DHCP
   and swallow carrier events, so a freshly plugged cable never becomes
-  a default connection. %check rejects either key in the build root
+  a default connection. %%check rejects either key in the build root
 * Fri Oct 30 2026 SPHARX <dev@spharx.com> - 0.0.3-26
 - List the stock Linux cross-checks in /etc/motd.d/airymax next to the
   six Airymax entry points: uname, os-release, lscpu, free, lsblk, ip,
   systemd-analyze and journalctl. A reviewer can re-derive every number
-  without running any Airymax code, and %check asserts that the list
+  without running any Airymax code, and %%check asserts that the list
   cannot be trimmed silently
 * Fri Oct 30 2026 SPHARX <dev@spharx.com> - 0.0.3-25
 - Ship /etc/issue as AirymaxOS: no package owns that path on the target,
@@ -1632,9 +1632,9 @@ fi
   packages and metadata without a PGP signature (SIGPGP reads (none)),
   so a nonzero check rejects every package. Integrity rests on HTTPS
   until the own base and keyring land in 0.1.x
-- Make the base release an explicit input (%oe_base) and assert the
+- Make the base release an explicit input (%%oe_base) and assert the
   section set, the version string, the three mirrors and the flag values
-  in %check, so drift fails the build instead of the install
+  in %%check, so drift fails the build instead of the install
 
 * Wed Oct 28 2026 SPHARX <dev@spharx.com> - 0.0.3-14
 - Stop owning /etc/plymouth/plymouthd.conf. The plymouth package ships
@@ -1673,7 +1673,7 @@ fi
   40574831975), so efi_brand.sh skipped by design and EFI/airymaxos never
   appeared -- no AirymaxOS entry, BootOrder still headed by openEuler
 - Drop airymaxos-efi-brand.service and call the script from the kickstart
-  %post --nochroot with --esp/--state, which also lets the same script
+  %%post --nochroot with --esp/--state, which also lets the same script
   repair a live system; a failed branding now aborts the install with an
   AIRYMAX-EFI-FAIL console marker instead of a silent skip
 
@@ -1750,21 +1750,21 @@ fi
   right after 00_header and sets gfxmode and gfxterm unconditionally on
   EFI; the ladder drops the x32 suffix because some GOP implementations
   reject every depth-qualified candidate and fall back to auto
-- %check runs the fragment and asserts the exact lines it emits, so a
+- %%check runs the fragment and asserts the exact lines it emits, so a
   silently skipped block fails the build instead of the installed system
 
 * Tue Oct 27 2026 SPHARX <dev@spharx.com> - 0.0.3-3
 - Ship display_mode.sh and its xinitrc.d hook: each connected output is
   capped at 1920x1200 and falls back to a common-resolution ladder, so a
   4K panel no longer lands in an unusable mode
-- %check runs the policy against a synthetic topology, so xrandr output
+- %%check runs the policy against a synthetic topology, so xrandr output
   drift fails the build instead of the installed system
 
 * Sun Oct 25 2026 SPHARX <dev@spharx.com> - 0.0.3-2
 - Ship the 0.0.3 password policy: lightdm autologin for airymax and an
   sshd drop-in that permits empty passwords, so the shipped empty-password
   account can log in locally and over SSH (PAM already has pam_unix nullok)
-- %check asserts both directives reach the buildroot, since a missing
+- %%check asserts both directives reach the buildroot, since a missing
   drop-in silently degrades to "no login" instead of failing the build
 
 * Sun Oct 18 2026 SPHARX <dev@spharx.com> - 0.0.3-1
