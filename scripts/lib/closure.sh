@@ -1157,6 +1157,33 @@ cl_nev_key()
     printf '%s.%s\n' "$rest" "$arch"
 }
 
+cl_ovr_load()
+{
+    local pkg="$1" f base key
+
+    declare -gA CL_OVR=()
+    while IFS= read -r f; do
+        base="$f"
+        key="$(cl_nev_key "$base")" || continue
+        CL_OVR["$key"]="${base%.rpm}"
+    done < <(find "$pkg" -maxdepth 1 -type f -name '*.rpm' \
+        ! -name '*.src.rpm' -printf '%f\n' 2>/dev/null)
+}
+
+cl_ovr_new()
+{
+    local base="$1" nev="$2" key
+
+    # shellcheck disable=SC2254  # CL_OWN 是 glob，按 glob 匹配才是本意
+    case "$base" in
+    $CL_OWN) return 1 ;;
+    esac
+    key="$(cl_nev_key "$nev" 2>/dev/null)" || return 1
+    [ -n "${CL_OVR[$key]+x}" ] || return 1
+    [ "${CL_OVR[$key]}" != "$nev" ] || return 1
+    printf '%s\n' "${CL_OVR[$key]}"
+}
+
 # cl_lock_load LOCK PKG —— 清单与池逐项核对后填充 CL_ARGS。
 # 重建包与自建包不同：它们沿用上游包名，CL_OWN 不会命中；若清单仍写旧
 # NEVRA，重放会从池里装回旧包，新的重建结果被静默遮盖（run 52124701615
@@ -1164,34 +1191,19 @@ cl_nev_key()
 # 清单同键项的 NEVRA 与之不同时以本地 NEVRA 替换，池里的旧包不再进事务。
 cl_lock_load()
 {
-    local lock="$1" pkg="$2" base nev i miss=0 key f
-    local -A ovr=()
+    local lock="$1" pkg="$2" base nev i miss=0 new
 
     lock_ready "${lock}" || return 1
-    while IFS= read -r f; do
-        base="$f"
-        key="$(cl_nev_key "$base")" || continue
-        ovr["$key"]="${base%.rpm}"
-    done < <(find "$pkg" -maxdepth 1 -type f -name '*.rpm' \
-        ! -name '*.src.rpm' -printf '%f\n' 2>/dev/null)
+    cl_ovr_load "$pkg"
     CL_ARGS=()
     for i in "${!PC_BASE[@]}"; do
         base="${PC_BASE[$i]}"
         nev="${PC_NEV[$i]}"
-        key="$(cl_nev_key "$nev" 2>/dev/null)" || key=""
-        # shellcheck disable=SC2254  # CL_OWN 是 glob，按 glob 匹配才是本意
-        case "$base" in
-        $CL_OWN) ;;
-        *)
-            if [ -n "$key" ] && [ -n "${ovr[$key]+x}" ] && \
-                [ "${ovr[$key]}" != "$nev" ]; then
-                printf 'closure: 本地重建覆盖 %s -> %s\n' \
-                    "$nev" "${ovr[$key]}" >&2
-                CL_ARGS+=("${ovr[$key]}")
-                continue
-            fi
-            ;;
-        esac
+        if new="$(cl_ovr_new "$base" "$nev")"; then
+            printf 'closure: 本地重建覆盖 %s -> %s\n' "$nev" "$new" >&2
+            CL_ARGS+=("$new")
+            continue
+        fi
         cl_lock_pick "${pkg}" "${base}" "${nev}" "${PC_SUM[$i]}" || \
             miss=$((miss + 1))
     done
