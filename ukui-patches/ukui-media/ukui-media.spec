@@ -122,7 +122,7 @@ glib-compile-schemas %{_datadir}/glib-2.0/schemas/ &> /dev/null || :
 %{_sysconfdir}/xdg/autostart/
 
 %changelog
-* Sun Dec 28 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy1
+* Mon Dec 28 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy1
 - Add Patch05: copy default sink volume instead of retaining callback pointer
 - Add Patch06: use compiled-in speex AEC with channels=1 instead of webrtc
 
