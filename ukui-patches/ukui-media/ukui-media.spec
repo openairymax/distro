@@ -24,7 +24,7 @@
 # 事实源：tarball 不入库，source-rpm 声明用官方 src.rpm 的摘要传递性钉住
 # 成员内容；补丁随本目录入库，逐字节可复算。
 #
-# Release 必须写全基底的发行标记（5.oe2403sp3.airy1），不能用带 dist 的
+# Release 必须写全基底的发行标记（5.oe2403sp3.airy2），不能用带 dist 的
 # 写法：构建容器不定义 dist 宏，那种写法会折叠成 5.airy1，在 RPM 的 EVR
 # 比较里低于基底 5.oe2403sp3（'a' < 'o'），求解器会选上游未打补丁的包，
 # 补丁静默丢失。写全后既高于基底，也不会与基底同 EVR。
@@ -33,7 +33,7 @@
 
 Name:          ukui-media
 Version:       3.1.0
-Release:       5.oe2403sp3.airy1
+Release:       5.oe2403sp3.airy2
 Summary:       UKUI media utilities
 License:       GPL-2.0-or-later and GPL-3.0-or-later and BSD-3-Clause
 URL:           http://www.ukui.org
@@ -44,6 +44,7 @@ Patch03:       0003-fix-coredump-of-ukui-volume-control-applet-qt.patch
 Patch04:       0004-fix-first-install-volume-not-mute.patch
 Patch05:       0005-fix-sink-info-use-after-free.patch
 Patch06:       0006-use-available-speex-aec.patch
+Patch07:       0007-avoid-duplicate-echo-cancel-load.patch
 BuildRequires: intltool
 BuildRequires: qt5-qtbase-devel
 BuildRequires: gsettings-qt-devel
@@ -122,6 +123,9 @@ glib-compile-schemas %{_datadir}/glib-2.0/schemas/ &> /dev/null || :
 %{_sysconfdir}/xdg/autostart/
 
 %changelog
+* Mon Dec 28 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy2
+- Add Patch07: restore echo-cancel load guards to prevent duplicate modules
+
 * Mon Dec 28 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy1
 - Add Patch05: copy default sink volume instead of retaining callback pointer
 - Add Patch06: use compiled-in speex AEC with channels=1 instead of webrtc

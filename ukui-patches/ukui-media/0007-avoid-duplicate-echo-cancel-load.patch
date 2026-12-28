@@ -1,0 +1,12 @@
+--- a/ukui-volume-control-applet-qt/ukmedia_main_widget.cpp
++++ b/ukui-volume-control-applet-qt/ukmedia_main_widget.cpp
+@@ -3208,7 +3208,8 @@
+         sourceState = true;
+      }
+     qDebug() << "switchModuleEchoCancel" << "loadechocancel"<< isLoadEchoCancel << m_pVolumeControl->defaultSourceName << switchState << sourceState;
+-    if (switchState && sourceState) {
++    if (switchState && sourceState && !isLoadEchoCancel &&
++        !strstr(m_pVolumeControl->defaultSourceName,"noiseReduceSource")) {
+         pa_operation *o;
+         qDebug() << "load module echo cancel";
+         isLoadEchoCancel = true;

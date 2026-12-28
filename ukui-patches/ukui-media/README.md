@@ -29,7 +29,7 @@ dumped core`），T23 系统完整性因此由绿转红。
 | 上游 src.rpm | `https://repo.openeuler.org/openEuler-24.03-LTS-SP3/EPOL/main/source/Packages/ukui-media-3.1.0-5.oe2403sp3.src.rpm` |
 | src.rpm SHA-256 | `05131c40b1a23f19cb18e2140eb82efdbcada4b45905eb9bbd2092e2dc9d903f` |
 | 上游 EVR | `3.1.0-5.oe2403sp3` |
-| 本目录 EVR | `3.1.0-5.oe2403sp3.airy1` |
+| 本目录 EVR | `3.1.0-5.oe2403sp3.airy2` |
 | License | GPL-2.0-or-later and GPL-3.0-or-later and BSD-3-Clause |
 
 tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构建驱动
@@ -41,8 +41,9 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
 `Patch01`–`Patch04` 是 openEuler EPOL 官方补丁，逐字节取自上述 src.rpm，
 顺序与官方 spec 一致，不为下游改写。
 
-`Patch05`（`0005-fix-sink-info-use-after-free.patch`）与
-`Patch06`（`0006-use-available-speex-aec.patch`）是下游补丁。
+`Patch05`（`0005-fix-sink-info-use-after-free.patch`）、
+`Patch06`（`0006-use-available-speex-aec.patch`）与
+`Patch07`（`0007-avoid-duplicate-echo-cancel-load.patch`）是下游补丁。
 
 `Patch05`：
 
@@ -73,6 +74,16 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
 - 若上游 pulseaudio 后续编入 webrtc，再评估回切；在此之前不使用未编入
   的实现名。
 
+`Patch07`：
+
+- openEuler 0002 把 `switchModuleEchoCancel()` 的 `!isLoadEchoCancel`
+  与 `!strstr(defaultSourceName, "noiseReduceSource")` 判据一并删掉，
+  而该函数在启动定时器、GSettings 变更与设备列表刷新三处都会调用；
+  1185 实测一次开机加载了 3 个 `module-echo-cancel` 实例，并产生多组
+  ALSA resync 错误日志；
+- 恢复这两条幂等判据，让每个启动周期只加载一个噪声抑制模块，关闭噪声
+  抑制时仍按原路径卸载。
+
 ## 验证
 
 构建验证走标准环境镜像装配（`ci/suites/distro/run-image-ci.sh` 的
@@ -87,7 +98,8 @@ desktop 剖面，`default_specs()` 已包含本目录），不在源码区本地
    默认输出音量初始化仍按 `customSoundFile` 首启逻辑写入；
 4. 冷启 journal 不再出现 `Invalid echo canceller implementation
    'webrtc'` / `Failed to load module "module-echo-cancel"`，且启用噪声
-   抑制时存在 `noiseReduceSource` 虚拟输入源。
+   抑制时只存在一个 `module-echo-cancel` 实例与一个 `noiseReduceSource`
+   虚拟输入源。
 
 ## 维护
 
