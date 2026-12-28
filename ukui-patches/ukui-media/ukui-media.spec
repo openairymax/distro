@@ -17,10 +17,10 @@
 # 事实源：tarball 不入库，source-rpm 声明用官方 src.rpm 的摘要传递性钉住
 # 成员内容；补丁随本目录入库，逐字节可复算。
 #
-# Release 必须写全基底的发行标记（5.oe2403sp3.airy1），不能用
-# %{?dist}：构建容器不定义 dist 宏，该写法会折叠成 5.airy1，在 RPM 的
-# EVR 比较里低于基底 5.oe2403sp3（'a' < 'o'），求解器会选上游未打补丁
-# 的包，补丁静默丢失。写全后既高于基底，也不会与基底同 EVR。
+# Release 必须写全基底的发行标记（5.oe2403sp3.airy1），不能用带 dist 的
+# 写法：构建容器不定义 dist 宏，那种写法会折叠成 5.airy1，在 RPM 的 EVR
+# 比较里低于基底 5.oe2403sp3（'a' < 'o'），求解器会选上游未打补丁的包，
+# 补丁静默丢失。写全后既高于基底，也不会与基底同 EVR。
 # ===========================================================================
 # spec-lint: source-rpm ukui-media-3.1.0.tar.gz https://repo.openeuler.org/openEuler-24.03-LTS-SP3/EPOL/main/source/Packages/ukui-media-3.1.0-5.oe2403sp3.src.rpm 05131c40b1a23f19cb18e2140eb82efdbcada4b45905eb9bbd2092e2dc9d903f
 

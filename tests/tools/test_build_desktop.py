@@ -353,6 +353,34 @@ class BuildDesktopTest(unittest.TestCase):
                     "payload-manifest.txt").read_text(encoding="utf-8")
         self.assertIn(f"count={TOTAL}", manifest)
 
+    def test_closure_replay_local_override(self):
+        """本地重建包的新 EVR 必须覆盖清单里的旧上游 NEVRA。
+
+        清单只写上游旧包时，重放按旧 NEVRA 点名会把新构建静默遮盖；同键
+        的本地重建包应替换清单项，且载荷里不得再混入旧包。
+        """
+        self.tools()
+        self.stock()
+        pool = self.root / "pool"
+        first = self.build("--arch", "x86_64", "--closure",
+                           CLOSURE_POOL=str(pool))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        lock = self.lock_of(self.payload_pkgs(), self.root / "closure.lock")
+        self.assertIn("ukui-kwin-1.0-1.noarch", lock.read_text(encoding="utf-8"))
+        self.write_rpm(self.rpms, "ukui-kwin-1.1-1.noarch.rpm")
+        out = self.root / "override"
+        out.mkdir()
+        res = self.build_into(out, "--arch", "x86_64", "--closure",
+                              "--closure-lock", str(lock),
+                              CLOSURE_POOL=str(pool))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("离线重放命中", res.stdout, res.stderr)
+        self.assertIn("本地重建覆盖 ukui-kwin-1.0-1.noarch -> "
+                      "ukui-kwin-1.1-1.noarch", res.stderr)
+        pkgs = out / "payload" / "airymax" / "Packages"
+        self.assertTrue((pkgs / "ukui-kwin-1.1-1.noarch.rpm").is_file())
+        self.assertFalse(list(pkgs.glob("ukui-kwin-1.0-*.rpm")))
+
     def test_closure_replay_rejects_stale_request(self):
         """清单满足池但缺当前配方的请求包时，必须回落在线求解。
 
