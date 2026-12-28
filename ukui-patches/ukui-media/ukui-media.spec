@@ -3,7 +3,7 @@
 # ukui-media.spec — AirymaxOS 的上游重建配方
 #
 # 本配方不新增源码：源码包取自 openEuler 24.03 LTS SP3 EPOL 的同名
-# src.rpm，官方补丁序列与上游保持一致，只叠加一个下游补丁：
+# src.rpm，官方补丁序列与上游保持一致，叠加两个下游补丁：
 #
 #   Patch05  音量控制小程序的 PulseAudio sink 生命周期：sinkCb() 把
 #            指向回调栈帧内 pa_sink_info 的裸指针存入 m_pDefaultSink，
@@ -13,6 +13,13 @@
 #            sink 更新时复制 pa_cvolume/channel_map 到对象自有成员，
 #            并为输入/流音量构造独立的零初始化 pa_cvolume，通道数限制
 #            在 PA_CHANNELS_MAX 内。
+#
+#   Patch06  音量小程序的噪声抑制参数硬编码 aec_method=webrtc，而
+#            openEuler pulseaudio 17.0 只编入 speex/null/adrian，开机
+#            默认开噪声抑制（org.ukui.sound dns-noise-reduction=true）
+#            会反复报 Invalid echo canceller implementation 'webrtc'。
+#            改为已编入的 speex，并显式 channels=1 满足 speex 预处理
+#            的单声道约束，保留 source_name=noiseReduceSource 契约。
 #
 # 事实源：tarball 不入库，source-rpm 声明用官方 src.rpm 的摘要传递性钉住
 # 成员内容；补丁随本目录入库，逐字节可复算。
@@ -36,6 +43,7 @@ Patch02:       0002-fix-ukui-volume-control-applet-qt-work-error.patch
 Patch03:       0003-fix-coredump-of-ukui-volume-control-applet-qt.patch
 Patch04:       0004-fix-first-install-volume-not-mute.patch
 Patch05:       0005-fix-sink-info-use-after-free.patch
+Patch06:       0006-use-available-speex-aec.patch
 BuildRequires: intltool
 BuildRequires: qt5-qtbase-devel
 BuildRequires: gsettings-qt-devel
@@ -114,8 +122,9 @@ glib-compile-schemas %{_datadir}/glib-2.0/schemas/ &> /dev/null || :
 %{_sysconfdir}/xdg/autostart/
 
 %changelog
-* Sun Dec 27 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy1
+* Sun Dec 28 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy1
 - Add Patch05: copy default sink volume instead of retaining callback pointer
+- Add Patch06: use compiled-in speex AEC with channels=1 instead of webrtc
 
 * Thu May 09 2024 douyan <douyan@kylinos.cn> - 3.1.0-5
 - add 0004-fix-first-install-volume-not-mute.patch

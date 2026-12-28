@@ -41,7 +41,10 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
 `Patch01`–`Patch04` 是 openEuler EPOL 官方补丁，逐字节取自上述 src.rpm，
 顺序与官方 spec 一致，不为下游改写。
 
-`Patch05`（`0005-fix-sink-info-use-after-free.patch`）是唯一的下游补丁：
+`Patch05`（`0005-fix-sink-info-use-after-free.patch`）与
+`Patch06`（`0006-use-available-speex-aec.patch`）是下游补丁。
+
+`Patch05`：
 
 - `ukmedia_volume_control.h` 删除 `m_pDefaultSink` 成员，不再保存
   libpulse 回调借用的指针；
@@ -56,6 +59,20 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
 声音输出行为、音量数值与 D-Bus 接口保持不变；补丁只改变音量结构体
 的所有权与边界检查。
 
+`Patch06`：
+
+- 上游把噪声抑制模块参数硬编码为
+  `aec_method=webrtc aec_args=analog_gain_control=0`；openEuler 24.03
+  LTS SP3 的 pulseaudio 17.0 只编译了 speex/null/adrian，开机默认
+  `org.ukui.sound dns-noise-reduction=true` 会让 applet 反复加载失败并
+  在 journal 留下 `Invalid echo canceller implementation 'webrtc'`；
+- 参数改为 `aec_method=speex channels=1 aec_args=denoise=true`，保留
+  `use_master_format=1` 与 `source_name=noiseReduceSource` 不变；speex
+  的 denoise 预处理要求单声道，1185 实测 1ch/48k `noiseReduceSource`
+  可正常创建；
+- 若上游 pulseaudio 后续编入 webrtc，再评估回切；在此之前不使用未编入
+  的实现名。
+
 ## 验证
 
 构建验证走标准环境镜像装配（`ci/suites/distro/run-image-ci.sh` 的
@@ -67,14 +84,18 @@ desktop 剖面，`default_specs()` 已包含本目录），不在源码区本地
 2. `coredumpctl list` 无 `ukui-volume-con` 新转储，journal 无
    `ukui-volume-con ... dumped core` 或 `Segmentation fault`；
 3. 面板音量图标、静音切换、输出/输入设备切换与滑块调节均有响应，
-   默认输出音量初始化仍按 `customSoundFile` 首启逻辑写入。
+   默认输出音量初始化仍按 `customSoundFile` 首启逻辑写入；
+4. 冷启 journal 不再出现 `Invalid echo canceller implementation
+   'webrtc'` / `Failed to load module "module-echo-cancel"`，且启用噪声
+   抑制时存在 `noiseReduceSource` 虚拟输入源。
 
 ## 维护
 
 冻结点滚动时：
 
 1. 更新本目录 spec 的 `Version`/`Release` 与 `source-rpm` 摘要；
-2. 逐个 rebase 上游补丁；若新 src.rpm 已修复 `m_pDefaultSink` 生命周期，
-   删除 `Patch05` 并恢复零下游补丁，避免死补丁堆积；
+2. 逐个 rebase 上游补丁；若新 src.rpm 已修复 `m_pDefaultSink` 生命周期
+   或已按发行版实际能力选择 AEC 实现，删除对应 Patch05/Patch06，避免
+   死补丁堆积；
 3. 复跑 `ci/suites/distro/run-image-ci.sh` 的 RPM 段与装机冒烟，并按上述
    判据做音量控制回归。

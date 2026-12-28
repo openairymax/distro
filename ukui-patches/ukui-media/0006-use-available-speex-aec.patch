@@ -1,0 +1,12 @@
+diff -ruN a/ukui-volume-control-applet-qt/ukmedia_main_widget.cpp b/ukui-volume-control-applet-qt/ukmedia_main_widget.cpp
+--- a/ukui-volume-control-applet-qt/ukmedia_main_widget.cpp	2026-12-28 14:20:00.000000000 +0800
++++ b/ukui-volume-control-applet-qt/ukmedia_main_widget.cpp	2026-12-28 14:20:00.000000000 +0800
+@@ -3212,7 +3212,7 @@
+         pa_operation *o;
+         qDebug() << "load module echo cancel";
+         isLoadEchoCancel = true;
+-        if (!(o=pa_context_load_module(m_pVolumeControl->getContext(),"module-echo-cancel","use_master_format=1 aec_method=webrtc aec_args=analog_gain_control=0 source_name=noiseReduceSource",nullptr,nullptr))) {
++        if (!(o=pa_context_load_module(m_pVolumeControl->getContext(),"module-echo-cancel","use_master_format=1 aec_method=speex channels=1 aec_args=denoise=true source_name=noiseReduceSource",nullptr,nullptr))) {
+                 m_pVolumeControl->showError(QObject::tr("pa_context_load_module() failed").toUtf8().constData());
+         }
+     }
