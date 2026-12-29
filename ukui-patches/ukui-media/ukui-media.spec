@@ -24,7 +24,7 @@
 # 事实源：tarball 不入库，source-rpm 声明用官方 src.rpm 的摘要传递性钉住
 # 成员内容；补丁随本目录入库，逐字节可复算。
 #
-# Release 必须写全基底的发行标记（5.oe2403sp3.airy2），不能用带 dist 的
+# Release 必须写全基底的发行标记（5.oe2403sp3.airy3），不能用带 dist 的
 # 写法：构建容器不定义 dist 宏，那种写法会折叠成 5.airy1，在 RPM 的 EVR
 # 比较里低于基底 5.oe2403sp3（'a' < 'o'），求解器会选上游未打补丁的包，
 # 补丁静默丢失。写全后既高于基底，也不会与基底同 EVR。
@@ -33,7 +33,7 @@
 
 Name:          ukui-media
 Version:       3.1.0
-Release:       5.oe2403sp3.airy2
+Release:       5.oe2403sp3.airy3
 Summary:       UKUI media utilities
 License:       GPL-2.0-or-later and GPL-3.0-or-later and BSD-3-Clause
 URL:           http://www.ukui.org
@@ -123,6 +123,9 @@ glib-compile-schemas %{_datadir}/glib-2.0/schemas/ &> /dev/null || :
 %{_sysconfdir}/xdg/autostart/
 
 %changelog
+* Tue Dec 29 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy3
+- Fix Patch07: keep isLoadEchoCancel across refresh callbacks until unload
+
 * Mon Dec 28 2026 SPHARX <dev@spharx.com> - 3.1.0-5.oe2403sp3.airy2
 - Add Patch07: restore echo-cancel load guards to prevent duplicate modules
 

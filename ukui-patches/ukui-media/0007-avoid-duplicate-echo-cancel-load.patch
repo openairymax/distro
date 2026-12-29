@@ -10,3 +10,14 @@
          pa_operation *o;
          qDebug() << "load module echo cancel";
          isLoadEchoCancel = true;
+@@ -3226,7 +3227,9 @@
+         });
+     }
+     else {
+-        isLoadEchoCancel = false;
++        // Keep isLoadEchoCancel for idempotence: resetting it here lets the
++        // next refresh callback load another module before PulseAudio exposes
++        // noiseReduceSource as the default source.
+     }
+ }
+ 

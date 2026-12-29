@@ -29,7 +29,7 @@ dumped core`），T23 系统完整性因此由绿转红。
 | 上游 src.rpm | `https://repo.openeuler.org/openEuler-24.03-LTS-SP3/EPOL/main/source/Packages/ukui-media-3.1.0-5.oe2403sp3.src.rpm` |
 | src.rpm SHA-256 | `05131c40b1a23f19cb18e2140eb82efdbcada4b45905eb9bbd2092e2dc9d903f` |
 | 上游 EVR | `3.1.0-5.oe2403sp3` |
-| 本目录 EVR | `3.1.0-5.oe2403sp3.airy2` |
+| 本目录 EVR | `3.1.0-5.oe2403sp3.airy3` |
 | License | GPL-2.0-or-later and GPL-3.0-or-later and BSD-3-Clause |
 
 tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构建驱动
@@ -81,8 +81,11 @@ tarball 不入库：配方用 `source-rpm` 声明官方 src.rpm 的摘要，构�
   而该函数在启动定时器、GSettings 变更与设备列表刷新三处都会调用；
   1185 实测一次开机加载了 3 个 `module-echo-cancel` 实例，并产生多组
   ALSA resync 错误日志；
-- 恢复这两条幂等判据，让每个启动周期只加载一个噪声抑制模块，关闭噪声
-  抑制时仍按原路径卸载。
+- 除恢复两条幂等判据外，还保留 `else` 分支中的 `isLoadEchoCancel`：
+  该分支在首次加载尚未反映到默认音源、或源为 USB/非 ALSA 时会被刷新
+  回调命中，原先重置标志会让紧随其后的回调再加载一次；保留至卸载分支
+  才清零后，每个启动周期只加载一个噪声抑制模块，关闭噪声抑制时仍按原
+  路径卸载。
 
 ## 验证
 
