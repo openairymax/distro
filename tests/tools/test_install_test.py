@@ -338,6 +338,16 @@ class InstallTestTest(unittest.TestCase):
         self.assertIn("not ok 2", res.stdout)
         self.assertIn("took", res.stderr)
 
+    def test_late_health_stage_waits_after_marker(self):
+        """慢架构下 9/9 健康自检晚于桌面标记时必须等它落盘再停机。"""
+        self.tools()
+        res = self.install("--runs", "1",
+                           "--boot-marker", "AIRYMAX-DESKTOP-READY",
+                           "--boot-marker", "AIRYMAX-NET-READY",
+                           FAKE_QEMU_BOOT_MODE="desktop-late-health")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("ok 2", res.stdout)
+
     def test_desktop_marker_missing(self):
         self.tools()
         res = self.install("--runs", "1",

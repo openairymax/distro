@@ -794,6 +794,15 @@ desktop-net) printf 'AirymaxOS login:\\nAIRYMAX-DESKTOP-READY' >> "$log"
 desktop-nonet) printf 'AirymaxOS login:\\nAIRYMAX-DESKTOP-READY' >> "$log"
     printf ' unit=lightdm\\nAIRYMAX-NET-OFFLINE' >> "$log"
     printf ' ipv4=none src=none gw=none dns=none\\n' >> "$log" ;;
+# 慢架构冷启动：桌面标记先到，9/9 健康自检稍后才落盘；验收必须在标记
+# 命中后保持 QEMU 运行收齐阶段行，不能立即停机。
+desktop-late-health) stages | grep -v '9/9' > "$log"
+    printf 'AirymaxOS login:\\nAIRYMAX-DESKTOP-READY' >> "$log"
+    printf ' unit=lightdm class=greeter type=x11\\n' >> "$log"
+    printf 'AIRYMAX-NET-READY ipv4=ens3=10.0.2.15 src=dhcp' >> "$log"
+    printf ' gw=10.0.2.2 dns=10.0.2.3\\n' >> "$log"
+    sleep 2
+    printf '[ 9/9 ] health         ok\\n' >> "$log" ;;
 hang) printf 'booting\\n' > "$log"; exec sleep 60 ;;
 esac
 exit 0

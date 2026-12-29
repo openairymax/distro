@@ -95,7 +95,9 @@ DRAIN_QUIET=3
 MAX_BOOT=30
 MAX_BOOT_SET=0
 PROGRESS_EVERY=30
-STAGE_WAIT=10
+# 标记命中后仍须让 QEMU 继续运行，等待桌面就绪之后才执行的 9/9 健康
+# 自检落盘；aarch64 TCG 下该阶段可能晚于标记数十秒。行齐立即返回。
+STAGE_WAIT=120
 PROG_AT=0
 MARKER="install complete"
 BOOT_MARKERS=()
@@ -849,9 +851,11 @@ stage_absent()
     printf '%s' "${miss}"
 }
 
-# 登录提示与 multi-user 并行拉起的两个观察者之间有毫秒级竞态，因此标记
-# 命中后再给 STAGE_WAIT 秒收齐；行齐立即返回，不以固定等待拖慢正常启动。
-# 缺行时把缺的序号与代号一并报出，下一次现场验收不必人工数段。
+# 登录提示与 multi-user 并行拉起的两个观察者之间有毫秒级竞态，桌面
+# 就绪标记命中也早于排在它之后的 9/9 健康自检；因此 boot_run 在标记命中
+# 后保持 QEMU 运行，再给 STAGE_WAIT 秒收齐；行齐立即返回，不以固定等待
+# 拖慢正常启动。缺行时把缺的序号与代号一并报出，下一次现场验收不必人工
+# 数段。
 stages_plan()
 {
     local want
@@ -993,11 +997,16 @@ boot_run()
     wait_marker "${log}" "${fwlog}" "${pid}" \
         "$((start + BOOT_TIMEOUT))" "${start}"
     code=$?
+    now=$(date +%s)
+    BOOT_S=$((now - start))
+    if [ "${code}" -eq 0 ] && [ -z "${BOOT_KEYS}" ]; then
+        # 标记命中不代表后续阶段已落盘：保持虚拟机运行收齐阶段行后再停机，
+        # 否则慢架构会在桌面标记处被提前杀掉而永远缺 9/9。
+        wait_stages "${log}" || code=4
+    fi
     stop_qemu "${pid}"
     keys_stop "${keypid}"
     note_units "${log}"
-    now=$(date +%s)
-    BOOT_S=$((now - start))
     boot_verdict "${fw}" "${n}" "${code}" "${log}" "${dir}" "${fwlog}" ||
         return 1
     boot_time "${fw}" "${n}"
